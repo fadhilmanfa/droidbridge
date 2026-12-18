@@ -3,7 +3,7 @@
 Aplikasi desktop (Windows & macOS) + aplikasi pendamping Android untuk mentransfer **galeri, file, info perangkat, dan backup media** dari HP Android ke komputer — tanpa cloud, langsung lewat **USB (ADB port-forward)** atau **Wi-Fi lokal**.
 
 > **2 bahasa pemrograman:** Kotlin (Android) + TypeScript (Electron desktop).
-> **1 project:** monorepo di `C:\project\droidbridge`.
+> **1 project:** monorepo pnpm (desktop, Android, dan protokol bersama).
 
 ## Fokus utama: transfer USB cepat
 
@@ -61,7 +61,7 @@ Tanpa USB debugging, aplikasi tetap bisa dipakai lewat **Wi-Fi lokal** (mDNS ata
 ## Struktur repo
 
 ```
-C:\project\droidbridge\
+droidbridge/
 ├─ apps/
 │  ├─ android/                      # Gradle multi-module (Kotlin)
 │  │  ├─ app/                       # Compose UI + foreground service
@@ -89,13 +89,14 @@ C:\project\droidbridge\
 Kebutuhan: Node.js ≥ 22 + pnpm, JDK 21, Android SDK (platform 36, build-tools 36), Git.
 
 ```powershell
-cd C:\project\droidbridge
+git clone https://github.com/fadhilmanfa/droidbridge.git
+cd droidbridge
 pnpm install
 pnpm proto:gen          # generate tipe TS + DTO Kotlin dari OpenAPI
 pnpm adb:fetch          # unduh Android platform-tools (adb) ke apps/desktop/resources/platform-tools
 ```
 
-Android SDK (opsional, untuk build APK): set `ANDROID_HOME` / `ANDROID_SDK_ROOT` dan `JAVA_HOME`. Di mesin dev ini toolchain disiapkan di `.cache\android-sdk` dan JDK Temurin 21.
+Android SDK (opsional, untuk build APK): set `ANDROID_HOME` / `ANDROID_SDK_ROOT` dan `JAVA_HOME`. Script `scripts/gradle.mjs` otomatis memakai SDK di `.cache/android-sdk` (bila ada) dan mendeteksi JDK Temurin di Windows bila `JAVA_HOME` belum diatur.
 
 ## Menjalankan
 
@@ -106,11 +107,16 @@ pnpm desktop:dev
 # Desktop build produksi (main + preload + renderer)
 pnpm desktop:build
 
-# Android: APK debug
-$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot'
-$env:ANDROID_HOME = 'C:\project\droidbridge\.cache\android-sdk'
+# Android: build + instal APK debug ke HP (USB debugging aktif)
+node scripts/gradle.mjs installDebug
+
+# atau build saja, lalu instal manual
 pnpm android:build
 adb install -r apps\android\app\build\outputs\apk\debug\app-debug.apk
+
+# buka aplikasi & lihat log-nya
+adb shell monkey -p com.droidbridge.app 1
+adb logcat --pid=$(adb shell pidof com.droidbridge.app)
 
 # Test
 pnpm --filter @droidbridge/protocol test
