@@ -1,0 +1,554 @@
+openapi: 3.1.0
+info:
+  title: DroidBridge Local API
+  version: 1.0.0
+  description: |
+    Kontrak API lokal v1 antara aplikasi Android DroidBridge (server) dan
+    aplikasi desktop DroidBridge (client). Semua request setelah pairing
+    memakai HTTPS + bearer token. Jalur protokol: /api/v1.
+servers:
+  - url: https://{host}:{port}/api/v1
+    variables:
+      host:
+        default: 192.168.1.10
+      port:
+        default: "52000"
+tags:
+  - name: pairing
+  - name: device
+  - name: media
+  - name: files
+security:
+  - bearerAuth: []
+paths:
+  /pair:
+    post:
+      tags: [pairing]
+      summary: Tukar kode pairing 6 digit dengan token perangkat
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairRequest'
+      responses:
+        '200':
+          description: Pairing berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairResponse'
+        '400':
+          description: Request tidak valid atau kode kedaluwarsa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Kode pairing salah
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Terlalu banyak percobaan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /handshake:
+    get:
+      tags: [pairing]
+      summary: Identitas ringkas perangkat tanpa autentikasi (untuk discovery USB/mDNS)
+      security: []
+      responses:
+        '200':
+          description: Identitas perangkat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandshakeResponse'
+        '400':
+          description: Permintaan tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /info:
+    get:
+      tags: [device]
+      summary: Informasi perangkat Android
+      responses:
+        '200':
+          description: Info perangkat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /media:
+    get:
+      tags: [media]
+      summary: Daftar media terpaginasi (foto, video, audio)
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, image, video, audio]
+            default: all
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+        - name: updatedAfter
+          in: query
+          required: false
+          description: Epoch milliseconds; hanya kembalikan item dengan dateModified lebih besar dari nilai ini.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Halaman media
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /media/{id}/thumbnail:
+    get:
+      tags: [media]
+      summary: Thumbnail media (dibuat di perangkat)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            enum: [128, 256, 512]
+            default: 256
+      responses:
+        '200':
+          description: Byte thumbnail WebP atau JPEG
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /media/{id}/content:
+    get:
+      tags: [media]
+      summary: Stream file penuh dengan dukungan Range dan If-Range
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+        - name: If-Range
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: File penuh
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+  /fs/roots:
+    get:
+      tags: [files]
+      summary: Daftar root folder yang bisa dijelajahi (folder SAF + root media virtual)
+      responses:
+        '200':
+          description: Daftar root
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FsRootsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /fs/entries:
+    get:
+      tags: [files]
+      summary: Daftar isi satu folder
+      parameters:
+        - name: rootId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: parentId
+          in: query
+          required: false
+          description: ID folder induk; kosong berarti root.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Daftar entri
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FsEntriesResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /fs/content:
+    get:
+      tags: [files]
+      summary: Stream file dari folder SAF atau root media virtual (dukung Range)
+      parameters:
+        - name: rootId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: docId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+        - name: If-Range
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: File penuh
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+  /fs/upload:
+    post:
+      tags: [files]
+      summary: Upload file dari desktop ke HP (post-MVP)
+      parameters:
+        - name: rootId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: parentId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: name
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: File tersimpan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FsEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          description: Belum diimplementasikan pada MVP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-token
+  responses:
+    Unauthorized:
+      description: Token tidak ada atau tidak valid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource tidak ditemukan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RangeNotSatisfiable:
+      description: Range tidak valid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+    PairRequest:
+      type: object
+      required: [clientId, clientName, code]
+      properties:
+        clientId:
+          type: string
+        clientName:
+          type: string
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+    HandshakeResponse:
+      type: object
+      required: [deviceId, deviceName, protocolVersion, appVersion]
+      properties:
+        deviceId:
+          type: string
+        deviceName:
+          type: string
+        protocolVersion:
+          type: integer
+        appVersion:
+          type: string
+    DeviceInfo:
+      type: object
+      required:
+        - deviceId
+        - deviceName
+        - manufacturer
+        - model
+        - androidVersion
+        - sdkInt
+        - batteryLevel
+        - isCharging
+        - storageTotalBytes
+        - storageFreeBytes
+        - appVersion
+        - protocolVersion
+      properties:
+        deviceId:
+          type: string
+        deviceName:
+          type: string
+        manufacturer:
+          type: string
+        model:
+          type: string
+        androidVersion:
+          type: string
+        sdkInt:
+          type: integer
+        batteryLevel:
+          type: integer
+        isCharging:
+          type: boolean
+        storageTotalBytes:
+          type: integer
+          format: int64
+        storageFreeBytes:
+          type: integer
+          format: int64
+        appVersion:
+          type: string
+        protocolVersion:
+          type: integer
+    PairResponse:
+      type: object
+      required: [token, device]
+      properties:
+        token:
+          type: string
+        device:
+          $ref: '#/components/schemas/DeviceInfo'
+    MediaKind:
+      type: string
+      enum: [image, video, audio]
+    MediaItem:
+      type: object
+      required:
+        - id
+        - kind
+        - displayName
+        - relativePath
+        - bucketName
+        - mimeType
+        - sizeBytes
+        - dateModified
+        - dateTaken
+        - width
+        - height
+        - durationMs
+      properties:
+        id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/MediaKind'
+        displayName:
+          type: string
+        relativePath:
+          type: string
+        bucketName:
+          type: string
+        mimeType:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        dateModified:
+          type: integer
+          format: int64
+        dateTaken:
+          type: [integer, 'null']
+          format: int64
+        width:
+          type: [integer, 'null']
+        height:
+          type: [integer, 'null']
+        durationMs:
+          type: [integer, 'null']
+          format: int64
+    MediaPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaItem'
+        nextCursor:
+          type: [string, 'null']
+    FsRootKind:
+      type: string
+      enum: [media, saf]
+    FsRoot:
+      type: object
+      required: [rootId, name, kind, description]
+      properties:
+        rootId:
+          type: string
+        name:
+          type: string
+        kind:
+          $ref: '#/components/schemas/FsRootKind'
+        description:
+          type: [string, 'null']
+    FsRootsResponse:
+      type: object
+      required: [roots]
+      properties:
+        roots:
+          type: array
+          items:
+            $ref: '#/components/schemas/FsRoot'
+    FsEntry:
+      type: object
+      required: [docId, parentId, name, isDirectory, sizeBytes, lastModified, mimeType]
+      properties:
+        docId:
+          type: string
+        parentId:
+          type: string
+        name:
+          type: string
+        isDirectory:
+          type: boolean
+        sizeBytes:
+          type: integer
+          format: int64
+        lastModified:
+          type: integer
+          format: int64
+        mimeType:
+          type: [string, 'null']
+    FsEntriesResponse:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/FsEntry'

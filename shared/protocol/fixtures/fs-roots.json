@@ -1,0 +1,22 @@
+{
+  "roots": [
+    {
+      "rootId": "media:dcim",
+      "name": "DCIM",
+      "kind": "media",
+      "description": "Kamera & screenshot"
+    },
+    {
+      "rootId": "media:pictures",
+      "name": "Pictures",
+      "kind": "media",
+      "description": "Gambar & screenshot"
+    },
+    {
+      "rootId": "6f7d8c90-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+      "name": "Dokumen",
+      "kind": "saf",
+      "description": null
+    }
+  ]
+}

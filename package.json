@@ -1,0 +1,34 @@
+{
+  "name": "droidbridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DroidBridge — transfer Android ke Windows & macOS lewat USB atau jaringan lokal",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/start.mjs",
+    "proto:gen": "node scripts/proto-gen.mjs",
+    "proto:check": "node scripts/proto-gen.mjs --check",
+    "adb:fetch": "node scripts/fetch-platform-tools.mjs",
+    "desktop:dev": "pnpm --filter @droidbridge/desktop dev",
+    "desktop:start": "pnpm --filter @droidbridge/desktop start",
+    "desktop:build": "pnpm --filter @droidbridge/desktop build",
+    "desktop:dist": "pnpm --filter @droidbridge/desktop dist",
+    "desktop:test": "pnpm --filter @droidbridge/desktop test",
+    "desktop:typecheck": "pnpm --filter @droidbridge/desktop typecheck",
+    "android:build": "node scripts/gradle.mjs assembleDebug",
+    "android:test": "node scripts/gradle.mjs testDebugUnitTest",
+    "test": "pnpm --filter @droidbridge/protocol test && pnpm --filter @droidbridge/desktop test",
+    "typecheck": "pnpm --filter @droidbridge/protocol typecheck && pnpm --filter @droidbridge/desktop typecheck",
+    "bench": "node scripts/bench-transfer.mjs"
+  },
+  "devDependencies": {
+    "adm-zip": "^0.6.1",
+    "openapi-typescript": "^7.13.0",
+    "yaml": "^2.9.1"
+  }
+}

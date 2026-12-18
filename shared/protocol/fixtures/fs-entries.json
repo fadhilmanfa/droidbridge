@@ -1,0 +1,22 @@
+{
+  "entries": [
+    {
+      "docId": "md:Camera/",
+      "parentId": "root",
+      "name": "Camera",
+      "isDirectory": true,
+      "sizeBytes": 0,
+      "lastModified": 0,
+      "mimeType": null
+    },
+    {
+      "docId": "mf:1042",
+      "parentId": "root",
+      "name": "IMG_20261218_081500.jpg",
+      "isDirectory": false,
+      "sizeBytes": 4312000,
+      "lastModified": 1797578100000,
+      "mimeType": "image/jpeg"
+    }
+  ]
+}

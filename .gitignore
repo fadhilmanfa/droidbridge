@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+dist-electron/
+release/
+out/
+build/
+apps/android/**/build/
+apps/android/.gradle/
+apps/android/local.properties
+
+# Caches
+.cache/
+.gradle/
+*.tsbuildinfo
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/tasks.json
+!.vscode/extensions.json
+
+# Env / secrets
+.env
+.env.*
+*.keystore
+*.jks
+
+# Bundled platform-tools (diunduh via pnpm adb:fetch)
+apps/desktop/resources/platform-tools/

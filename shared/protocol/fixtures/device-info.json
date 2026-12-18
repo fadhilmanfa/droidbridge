@@ -1,0 +1,14 @@
+{
+  "deviceId": "a3f8c1d2-4b5e-4f6a-9c7d-8e9f0a1b2c3d",
+  "deviceName": "Pixel 9 Andi",
+  "manufacturer": "Google",
+  "model": "Pixel 9",
+  "androidVersion": "16",
+  "sdkInt": 36,
+  "batteryLevel": 78,
+  "isCharging": false,
+  "storageTotalBytes": 128849018880,
+  "storageFreeBytes": 53687091200,
+  "appVersion": "0.1.0",
+  "protocolVersion": 1
+}

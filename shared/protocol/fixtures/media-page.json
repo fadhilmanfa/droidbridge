@@ -1,0 +1,47 @@
+{
+  "items": [
+    {
+      "id": "1042",
+      "kind": "image",
+      "displayName": "IMG_20261218_081500.jpg",
+      "relativePath": "DCIM/Camera/",
+      "bucketName": "Camera",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 4312000,
+      "dateModified": 1797578100000,
+      "dateTaken": 1797578100000,
+      "width": 4032,
+      "height": 3024,
+      "durationMs": null
+    },
+    {
+      "id": "1043",
+      "kind": "video",
+      "displayName": "VID_20261218_082000.mp4",
+      "relativePath": "DCIM/Camera/",
+      "bucketName": "Camera",
+      "mimeType": "video/mp4",
+      "sizeBytes": 184320000,
+      "dateModified": 1797578400000,
+      "dateTaken": 1797578400000,
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 15400
+    },
+    {
+      "id": "2001",
+      "kind": "audio",
+      "displayName": "voice-note-01.m4a",
+      "relativePath": "Recordings/",
+      "bucketName": "Recordings",
+      "mimeType": "audio/mp4",
+      "sizeBytes": 512000,
+      "dateModified": 1797490000000,
+      "dateTaken": null,
+      "width": null,
+      "height": null,
+      "durationMs": 32000
+    }
+  ],
+  "nextCursor": "MTc5NzQ5MDAwMDAwMHwyMDAx"
+}

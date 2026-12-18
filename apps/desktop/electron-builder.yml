@@ -1,0 +1,49 @@
+appId: com.droidbridge.app
+productName: DroidBridge
+copyright: Copyright © 2026 DroidBridge
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist-electron/**/*
+  - dist/renderer/**/*
+  - package.json
+extraResources:
+  - from: resources/platform-tools
+    to: platform-tools
+    filter:
+      - '**/*'
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: DroidBridge
+mac:
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+      arch:
+        - universal
+    - target: zip
+      arch:
+        - universal
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSLocalNetworkUsageDescription: DroidBridge memakai jaringan lokal untuk terhubung ke HP Android di Wi-Fi yang sama.
+    NSBonjourServices:
+      - _droidbridge._tcp
+dmg:
+  sign: false
+publish: null

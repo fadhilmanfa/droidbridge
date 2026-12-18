@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "INVALID_CODE",
+    "message": "Kode pairing salah atau sudah kedaluwarsa"
+  }
+}

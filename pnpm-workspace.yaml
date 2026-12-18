@@ -1,0 +1,8 @@
+minimumReleaseAge: 0
+packages:
+  - apps/desktop
+  - packages/*
+
+allowBuilds:
+  electron-winstaller: true
+  esbuild: true

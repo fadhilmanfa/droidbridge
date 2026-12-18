@@ -1,0 +1,8 @@
+# Konfigurasi generator DTO untuk DroidBridge.
+# Sumber kebenaran tetap openapi.yaml. Script: scripts/proto-gen.mjs
+typescript:
+  output: packages/protocol-ts/src/generated/schema.ts
+kotlin:
+  package: com.droidbridge.core.protocol
+  output: apps/android/core-protocol/src/main/kotlin/com/droidbridge/core/protocol/GeneratedDtos.kt
+  generatedHeader: "// GENERATED — jangan edit manual. Jalankan: pnpm proto:gen"
