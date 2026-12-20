@@ -122,7 +122,9 @@ export async function startRangeServer(
       if (options.dropOnceAfterBytes && !dropped) {
         dropped = true;
         res.write(body.subarray(0, Math.min(body.length, options.dropOnceAfterBytes)), () => {
-          res.destroy();
+          // Beri jeda agar klien sempat menerima data sebelum koneksi diputus;
+          // destroy langsung bisa mengirim RST lebih dulu (terjadi di macOS).
+          setTimeout(() => res.destroy(), 100);
         });
         return;
       }
@@ -138,7 +140,9 @@ export async function startRangeServer(
     if (options.dropOnceAfterBytes && !dropped) {
       dropped = true;
       res.write(options.data.subarray(0, Math.min(total, options.dropOnceAfterBytes)), () => {
-        res.destroy();
+        // Beri jeda agar klien sempat menerima data sebelum koneksi diputus;
+        // destroy langsung bisa mengirim RST lebih dulu (terjadi di macOS).
+        setTimeout(() => res.destroy(), 100);
       });
       return;
     }
