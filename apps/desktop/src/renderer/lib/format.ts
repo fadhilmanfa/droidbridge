@@ -52,6 +52,34 @@ export function formatGroupDate(epochMs: number | null | undefined): string {
   }
 }
 
+/** Kunci tanggal lokal (YYYY-MM-DD) untuk mengelompokkan media per hari. */
+export function dayKey(epochMs: number | null | undefined): string {
+  if (!epochMs) return 'none';
+  const d = new Date(epochMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Label grup per hari: "Hari ini", "Kemarin", atau "Sabtu, 19 Desember" (+ tahun bila bukan tahun ini). */
+export function formatDayGroup(epochMs: number | null | undefined): string {
+  if (!epochMs) return 'Tanpa tanggal';
+  const date = new Date(epochMs);
+  const today = new Date();
+  const key = dayKey(epochMs);
+  if (key === dayKey(today.getTime())) return 'Hari ini';
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (key === dayKey(yesterday.getTime())) return 'Kemarin';
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      ...(date.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
+    }).format(date);
+  } catch {
+    return date.toLocaleDateString();
+  }
+}
+
 export function formatEta(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '—';
   if (seconds < 60) return `${Math.max(0, Math.round(seconds))} dtk`;
