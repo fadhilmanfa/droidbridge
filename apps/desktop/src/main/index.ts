@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, shell
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { IPC_EVENTS } from '@droidbridge/protocol';
 import { AdbClient, adbCandidates, resolveAdbPath } from './adb.js';
 import { AppDatabase } from './db.js';
 import { DeviceManager } from './deviceManager.js';
@@ -11,6 +12,7 @@ import { MediaCache } from './mediaCache.js';
 import { createElectronCodec } from './secrets.js';
 import { TransferManager } from './transferManager.js';
 import { UsbTransportManager } from './usbManager.js';
+import { registerWindowControls } from './windowControls.js';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -42,6 +44,11 @@ function createWindow(): BrowserWindow {
     backgroundColor: '#0b0f1a',
     title: 'DroidBridge',
     show: false,
+    // Bingkai bawaan OS disembunyikan; title bar dibuat sendiri di renderer.
+    // macOS tetap memakai tombol "lampu lalu lintas" bawaan.
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 11 } }
+      : { frame: false }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: preloadPath,
@@ -54,6 +61,9 @@ function createWindow(): BrowserWindow {
   });
 
   win.once('ready-to-show', () => win.show());
+  const emitMaximized = () => win.webContents.send(IPC_EVENTS.windowMaximized, win.isMaximized());
+  win.on('maximize', emitMaximized);
+  win.on('unmaximize', emitMaximized);
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event, url) => {
@@ -126,6 +136,7 @@ async function bootstrap(): Promise<void> {
     transfers,
     getUsbStatuses: () => usb.getStatuses(),
   });
+  registerWindowControls(ipcMain);
   ipcMain.on('app:meta', (event) => {
     event.returnValue = { platform: process.platform, version: app.getVersion() };
   });

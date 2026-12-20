@@ -56,6 +56,13 @@ textarea {
 }
 
 @layer utilities {
+  /* Area title bar yang bisa diseret untuk memindahkan jendela (jendela tanpa bingkai). */
+  .app-drag {
+    -webkit-app-region: drag;
+  }
+  .app-no-drag {
+    -webkit-app-region: no-drag;
+  }
   .app-bg {
     background: var(--db-bg);
   }

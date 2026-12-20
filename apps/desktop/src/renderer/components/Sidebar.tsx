@@ -11,7 +11,6 @@ import {
   Images,
   Smartphone,
   Usb,
-  Waypoints,
 } from 'lucide-react';
 import type { TabId } from '../store';
 import { useAppStore, useCurrentDevice } from '../store';
@@ -64,12 +63,7 @@ export function Sidebar() {
 
   return (
     <aside className="flex h-full w-[232px] shrink-0 flex-col border-r border-white/[0.05] bg-[#0b0b0d]">
-      <div className="flex items-center gap-2 px-5 pb-6 pt-6">
-        <Waypoints className="h-4 w-4 text-indigo-400" strokeWidth={2.4} />
-        <span className="text-sm font-semibold tracking-tight text-zinc-100">DroidBridge</span>
-      </div>
-
-      <div className="px-3">
+      <div className="px-3 pt-4">
         {device ? (
           <div className="rounded-lg border border-white/[0.06] bg-white/[0.03] p-3">
             {/* Nama HP; bila ada lebih dari satu HP, seluruh baris berfungsi sebagai pemilih. */}

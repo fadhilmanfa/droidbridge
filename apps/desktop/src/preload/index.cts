@@ -65,6 +65,13 @@ const api: DesktopApi = {
   shell: {
     openPath: (path) => ipcRenderer.invoke('shell:openPath', { path }),
   },
+  window: {
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  },
+  onWindowMaximized: (cb) => subscribe<boolean>('event:windowMaximized', cb),
   onDevicesDiscovered: (cb) => subscribe<DiscoveredDevice[]>('event:devicesDiscovered', cb),
   onUsbStatus: (cb) => subscribe<UsbDeviceStatus[]>('event:usbStatus', cb),
   onDeviceStatus: (cb) => subscribe<PairedDevice>('event:deviceStatus', cb),

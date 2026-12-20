@@ -202,6 +202,14 @@ export interface DesktopApi {
   shell: {
     openPath(path: string): Promise<void>;
   };
+  /** Kontrol jendela untuk title bar custom (jendela tanpa bingkai). */
+  window: {
+    minimize(): Promise<void>;
+    toggleMaximize(): Promise<void>;
+    close(): Promise<void>;
+    isMaximized(): Promise<boolean>;
+  };
+  onWindowMaximized(cb: (maximized: boolean) => void): () => void;
   onDevicesDiscovered(cb: (devices: DiscoveredDevice[]) => void): () => void;
   onUsbStatus(cb: (statuses: UsbDeviceStatus[]) => void): () => void;
   onDeviceStatus(cb: (device: PairedDevice) => void): () => void;
@@ -231,9 +239,14 @@ export const IPC_INVOKE = {
   settingsUpdate: 'settings:update',
   dialogChooseFolder: 'dialog:chooseFolder',
   shellOpenPath: 'shell:openPath',
+  windowMinimize: 'window:minimize',
+  windowToggleMaximize: 'window:toggleMaximize',
+  windowClose: 'window:close',
+  windowIsMaximized: 'window:isMaximized',
 } as const;
 
 export const IPC_EVENTS = {
+  windowMaximized: 'event:windowMaximized',
   devicesDiscovered: 'event:devicesDiscovered',
   usbStatus: 'event:usbStatus',
   deviceStatus: 'event:deviceStatus',

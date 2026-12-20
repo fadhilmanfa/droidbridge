@@ -8,6 +8,7 @@ import { Sidebar } from './components/Sidebar';
 import { Toasts } from './components/Toasts';
 import { TransferCenter } from './components/TransferCenter';
 import { TaskTray } from './components/TaskTray';
+import { TitleBar } from './components/TitleBar';
 import { BackupScreen } from './screens/BackupScreen';
 import { FilesScreen } from './screens/FilesScreen';
 import { GalleryScreen } from './screens/GalleryScreen';
@@ -118,27 +119,30 @@ export default function App() {
   }, [setDiscovered, setUsbStatus, upsertDevice, setSyncProgress, upsertTransfer]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#0e0e10] text-zinc-100">
-      <Sidebar />
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden app-bg">
-        {!ready ? (
-          <div className="flex flex-1 items-center justify-center">
-            <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
-          </div>
-        ) : !device || !device.online ? (
-          // Tidak ada HP yang terhubung: kembali ke layar awal, jangan tetap di HP sebelumnya.
-          <Welcome />
-        ) : (
-          <>
-            <div className="min-h-0 flex-1">
-              {activeTab === 'gallery' && <GalleryScreen key={`gallery-${currentDeviceId}`} device={device} />}
-              {activeTab === 'files' && <FilesScreen key={`files-${currentDeviceId}`} device={device} />}
-              {activeTab === 'info' && <InfoScreen key={`info-${currentDeviceId}`} device={device} />}
-              {activeTab === 'backup' && <BackupScreen key={`backup-${currentDeviceId}`} device={device} />}
+    <div className="flex h-screen flex-col overflow-hidden bg-[#0e0e10] text-zinc-100">
+      <TitleBar />
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <Sidebar />
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden app-bg">
+          {!ready ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
             </div>
-          </>
-        )}
-      </main>
+          ) : !device || !device.online ? (
+            // Tidak ada HP yang terhubung: kembali ke layar awal, jangan tetap di HP sebelumnya.
+            <Welcome />
+          ) : (
+            <>
+              <div className="min-h-0 flex-1">
+                {activeTab === 'gallery' && <GalleryScreen key={`gallery-${currentDeviceId}`} device={device} />}
+                {activeTab === 'files' && <FilesScreen key={`files-${currentDeviceId}`} device={device} />}
+                {activeTab === 'info' && <InfoScreen key={`info-${currentDeviceId}`} device={device} />}
+                {activeTab === 'backup' && <BackupScreen key={`backup-${currentDeviceId}`} device={device} />}
+              </div>
+            </>
+          )}
+        </main>
+      </div>
       <TaskTray />
       <TransferCenter />
       <UsbConnectDialog />
