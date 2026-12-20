@@ -39,3 +39,6 @@ Thumbs.db
 
 # Bundled platform-tools (diunduh via pnpm adb:fetch)
 apps/desktop/resources/platform-tools/
+
+# Catatan lokal Claude Code
+CLAUDE.md
