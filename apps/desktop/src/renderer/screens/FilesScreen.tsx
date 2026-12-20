@@ -19,6 +19,12 @@ import { cleanError, clsx, formatBytes, formatDateTime } from '../lib/format';
 import { useAppStore } from '../store';
 import { Button, Checkbox, EmptyState, PageHeader, SectionLabel, Spinner } from '../components/ui';
 
+// Cache isi folder & lokasi per sesi aplikasi: data lama langsung ditampilkan,
+// lalu diperbarui di belakang layar begitu respons dari HP masuk.
+const rootsCache = new Map<string, FsRoot[]>();
+const entriesCache = new Map<string, FsEntry[]>();
+const entriesKey = (deviceId: string, rootId: string, parentId?: string) => `${deviceId}|${rootId}|${parentId ?? ''}`;
+
 interface FolderCrumb {
   docId?: string;
   name: string;
@@ -41,6 +47,8 @@ function entryIcon(entry: FsEntry) {
 export function FilesScreen({ device }: { device: PairedDevice }) {
   const pushToast = useAppStore((state) => state.pushToast);
   const setTransferCenterOpen = useAppStore((state) => state.setTransferCenterOpen);
+  const beginTask = useAppStore((state) => state.beginTask);
+  const endTask = useAppStore((state) => state.endTask);
   const [roots, setRoots] = useState<FsRoot[]>([]);
   const [rootsLoading, setRootsLoading] = useState(false);
   const [rootsError, setRootsError] = useState<string | null>(null);
@@ -53,13 +61,29 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
   const [importing, setImporting] = useState(false);
   const requestSeq = useRef(0);
 
+  // Bersihkan kartu progress bila layar ditinggalkan saat masih memuat.
+  useEffect(
+    () => () => {
+      endTask('files-roots');
+      endTask('files-entries');
+    },
+    [endTask],
+  );
+
   const selectedRoot = useMemo(() => roots.find((r) => r.rootId === selectedRootId) ?? null, [roots, selectedRootId]);
 
   const loadRoots = useCallback(async () => {
-    setRootsLoading(true);
+    const cached = rootsCache.get(device.id);
+    if (cached) {
+      setRoots(cached);
+      setSelectedRootId((current) => current ?? cached[0]?.rootId ?? null);
+    }
+    setRootsLoading(!cached);
     setRootsError(null);
+    beginTask({ id: 'files-roots', label: 'Memuat lokasi penyimpanan' });
     try {
       const res = await api.fs.roots(device.id);
+      rootsCache.set(device.id, res.roots);
       setRoots(res.roots);
       setSelectedRootId((current) => {
         if (current && res.roots.some((r) => r.rootId === current)) return current;
@@ -69,31 +93,43 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
       setRootsError(cleanError(err));
     } finally {
       setRootsLoading(false);
+      endTask('files-roots');
     }
-  }, [device.id]);
+  }, [device.id, beginTask, endTask]);
 
   const loadEntries = useCallback(
     async (rootId: string, parentId: string | undefined) => {
       const seq = ++requestSeq.current;
+      const key = entriesKey(device.id, rootId, parentId);
+      const cached = entriesCache.get(key);
+      // Tampilkan isi terakhir yang diketahui (bila ada) sambil mengambil yang terbaru.
+      setEntries(cached ?? []);
       setEntriesLoading(true);
       setEntriesError(null);
       setSelected(new Set());
+      beginTask({ id: 'files-entries', label: 'Memuat isi folder' });
       try {
         const res = await api.fs.entries(device.id, rootId, parentId);
         if (requestSeq.current !== seq) return;
         const sorted = [...res.entries].sort(
           (a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name, 'id-ID'),
         );
+        entriesCache.set(key, sorted);
         setEntries(sorted);
+        // Pilihan yang sudah dibuat pada data cache tetap dipertahankan bila item masih ada.
+        setSelected((prev) => new Set([...prev].filter((id) => sorted.some((e) => e.docId === id))));
       } catch (err) {
         if (requestSeq.current !== seq) return;
-        setEntries([]);
-        setEntriesError(cleanError(err));
+        if (!cached) setEntries([]);
+        setEntriesError(cached ? null : cleanError(err));
       } finally {
-        if (requestSeq.current === seq) setEntriesLoading(false);
+        if (requestSeq.current === seq) {
+          setEntriesLoading(false);
+          endTask('files-entries');
+        }
       }
     },
-    [device.id],
+    [device.id, beginTask, endTask],
   );
 
   useEffect(() => {

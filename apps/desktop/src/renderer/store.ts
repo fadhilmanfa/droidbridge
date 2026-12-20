@@ -18,6 +18,12 @@ export interface ToastItem {
   message: string;
 }
 
+export interface BackgroundTask {
+  id: string;
+  label: string;
+  detail?: string;
+}
+
 interface AppState {
   devices: PairedDevice[];
   currentDeviceId: string | null;
@@ -31,6 +37,8 @@ interface AppState {
   settings: AppSettings | null;
   toasts: ToastItem[];
   ready: boolean;
+  tasks: Record<string, BackgroundTask>;
+  taskOrder: string[];
 
   init: () => Promise<void>;
   refreshDevices: () => Promise<PairedDevice[]>;
@@ -46,6 +54,8 @@ interface AppState {
   setSettings: (settings: AppSettings) => void;
   pushToast: (kind: ToastKind, message: string) => void;
   dismissToast: (id: string) => void;
+  beginTask: (task: BackgroundTask) => void;
+  endTask: (id: string) => void;
 }
 
 const CURRENT_DEVICE_KEY = 'droidbridge.currentDeviceId';
@@ -76,6 +86,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   settings: null,
   toasts: [],
   ready: false,
+  tasks: {},
+  taskOrder: [],
 
   init: async () => {
     try {
@@ -181,6 +193,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+
+  beginTask: (task) =>
+    set((state) => ({
+      tasks: { ...state.tasks, [task.id]: task },
+      taskOrder: state.taskOrder.includes(task.id) ? state.taskOrder : [...state.taskOrder, task.id],
+    })),
+
+  endTask: (id) =>
+    set((state) => {
+      if (!state.tasks[id]) return state;
+      const tasks = { ...state.tasks };
+      delete tasks[id];
+      return { tasks, taskOrder: state.taskOrder.filter((t) => t !== id) };
+    }),
 }));
 
 export function useCurrentDevice(): PairedDevice | null {

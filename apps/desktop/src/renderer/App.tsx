@@ -7,6 +7,7 @@ import { UsbConnectDialog } from './components/UsbConnectDialog';
 import { Sidebar } from './components/Sidebar';
 import { Toasts } from './components/Toasts';
 import { TransferCenter } from './components/TransferCenter';
+import { TaskTray } from './components/TaskTray';
 import { BackupScreen } from './screens/BackupScreen';
 import { FilesScreen } from './screens/FilesScreen';
 import { GalleryScreen } from './screens/GalleryScreen';
@@ -138,6 +139,7 @@ export default function App() {
           </>
         )}
       </main>
+      <TaskTray />
       <TransferCenter />
       <UsbConnectDialog />
       <Toasts />

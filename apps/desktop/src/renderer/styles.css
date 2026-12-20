@@ -156,3 +156,74 @@ textarea {
   background: linear-gradient(90deg, transparent, rgba(129, 140, 248, 0.8), transparent);
   animation: db-indeterminate 1.4s ease-in-out infinite;
 }
+
+/* ---------------------------------------------------------------------------
+ * Animasi kartu kanan bawah: masuk naik, keluar turun.
+ * ------------------------------------------------------------------------- */
+@keyframes db-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes db-card-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+.animate-card-in {
+  animation: db-card-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-card-out {
+  animation: db-card-out 0.2s cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+/* Pembungkus yang tingginya membuka saat item masuk dan menutup saat item keluar,
+ * sehingga kartu lain bergeser halus alih-alih melompat. */
+.presence-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.presence-collapse[data-leaving='true'] {
+  grid-template-rows: 0fr;
+  transition-duration: 0.2s;
+  transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@starting-style {
+  .presence-collapse[data-enter='true'] {
+    grid-template-rows: 0fr;
+  }
+}
+
+.presence-collapse > * {
+  min-height: 0;
+  /* Clip (bukan hidden) + margin agar bayangan kartu tidak terpotong. */
+  overflow: clip;
+  overflow-clip-margin: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-in,
+  .animate-card-out {
+    animation-duration: 1ms;
+  }
+  .presence-collapse {
+    transition: none;
+  }
+}
