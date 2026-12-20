@@ -22,7 +22,8 @@ const deviceIdObject = z.object({ deviceId: z.string().min(1) });
 const pairSchema = z.object({
   host: z.string().trim().min(1),
   port: z.number().int().min(1).max(65535),
-  code: z.string().regex(/^\d{6}$/),
+  // Tidak dipakai lagi (koneksi hanya lewat USB, tanpa kode).
+  code: z.string().optional(),
   name: z.string().trim().min(1).max(120),
 });
 

@@ -17,7 +17,6 @@ import {
 import { ApiClient, isAuthError } from './api.js';
 import type { AppDatabase, DeviceRecord } from './db.js';
 import { downloadToFile } from './downloader.js';
-import type { DeviceDiscovery } from './discovery.js';
 import { ApiError, DroidBridgeError, errorMessage, isAbortError } from './errors.js';
 import type { UsbReadyDevice, UsbTransportManager } from './usbManager.js';
 import type { EventBus } from './events.js';
@@ -29,7 +28,6 @@ export interface DeviceManagerOptions {
   codec: SecretCodec;
   events: EventBus;
   cacheDir: string;
-  discovery?: DeviceDiscovery | null;
   usb?: UsbTransportManager | null;
   reconnectIntervalMs?: number;
 }
@@ -56,14 +54,14 @@ export class DeviceManager {
   private readonly codec: SecretCodec;
   private readonly events: EventBus;
   private readonly cacheDir: string;
-  private readonly discovery: DeviceDiscovery | null;
   private readonly usb: UsbTransportManager | null;
   private readonly reconnectIntervalMs: number;
   private readonly clients = new Map<string, ApiClient>();
   private readonly online = new Map<string, 'usb' | 'wifi' | null>();
   private readonly connecting = new Set<string>();
   private readonly usbReady = new Map<string, UsbReadyDevice>();
-  private discovered: DiscoveredDevice[] = [];
+  /** HP yang tercatat, tapi sertifikat/tokennya tidak berlaku lagi: perlu dikonfirmasi ulang. */
+  private readonly needsReconnect = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private initialized = false;
 
@@ -72,7 +70,6 @@ export class DeviceManager {
     this.codec = options.codec;
     this.events = options.events;
     this.cacheDir = options.cacheDir;
-    this.discovery = options.discovery ?? null;
     this.usb = options.usb ?? null;
     this.reconnectIntervalMs = options.reconnectIntervalMs ?? 15_000;
     mkdirSync(this.thumbDir, { recursive: true });
@@ -92,11 +89,6 @@ export class DeviceManager {
     this.initialized = true;
     this.db.markInterruptedJobs();
 
-    if (this.discovery) {
-      this.discovery.onDevicesChanged((devices) => this.handleDiscovered(devices));
-      this.discovery.start();
-      this.discovered = this.discovery.current().map((d) => ({ ...d, transport: 'wifi' as const }));
-    }
     if (this.usb) {
       this.usb.onStatus = (statuses) => this.events.emit('usbStatus', statuses);
       this.usb.onReadyDevices = (devices) => this.handleUsbReady(devices);
@@ -110,7 +102,6 @@ export class DeviceManager {
   shutdown(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    this.discovery?.stop();
     this.usb?.stop();
     for (const client of this.clients.values()) client.close();
     this.clients.clear();
@@ -118,31 +109,8 @@ export class DeviceManager {
   }
 
   // -------------------------------------------------------------------------
-  // Discovery
+  // Deteksi USB
   // -------------------------------------------------------------------------
-  private handleDiscovered(devices: DiscoveredDevice[]): void {
-    this.discovered = devices.map((d) => ({ ...d, transport: 'wifi' as const }));
-    for (const dev of this.discovered) {
-      const record = this.db.getDevice(dev.id);
-      if (!record) continue;
-      if (record.host !== dev.host || record.port !== dev.port) {
-        this.db.updateDeviceEndpoint(dev.id, dev.host, dev.port);
-        // Jangan ganggu client USB yang sedang aktif; endpoint Wi-Fi hanya untuk fallback.
-        if (!this.usbReady.has(dev.id)) {
-          const old = this.clients.get(dev.id);
-          if (old) {
-            old.close();
-            this.clients.delete(dev.id);
-          }
-        }
-      }
-      if (!this.online.get(dev.id)) {
-        void this.connect(dev.id).catch(() => undefined);
-      }
-    }
-    this.emitDiscovered();
-  }
-
   /** Dipanggil UsbTransportManager saat daftar perangkat USB siap berubah. */
   private handleUsbReady(devices: UsbReadyDevice[]): void {
     const previous = new Map(this.usbReady);
@@ -171,24 +139,19 @@ export class DeviceManager {
     this.emitDiscovered();
   }
 
+  /** HP yang terdeteksi lewat USB; yang `paired: false` ditawarkan ke user lewat dialog konfirmasi. */
   private mergedDiscovered(): DiscoveredDevice[] {
     const pairedIds = new Set(this.db.listDevices().map((d) => d.id));
-    const usbIds = new Set(this.usbReady.keys());
-    const wifi = (this.discovery?.current() ?? this.discovered)
-      .filter((dev) => !usbIds.has(dev.id))
-      .map((dev) => ({ ...dev, transport: 'wifi' as const, paired: pairedIds.has(dev.id) }));
-    const usb: DiscoveredDevice[] = [...this.usbReady.values()].map((dev) => ({
+    return [...this.usbReady.values()].map((dev) => ({
       id: dev.deviceId,
       name: dev.name,
       host: dev.host,
       port: dev.port,
       addresses: [],
-      paired: pairedIds.has(dev.deviceId),
+      paired: pairedIds.has(dev.deviceId) && !this.needsReconnect.has(dev.deviceId),
       transport: 'usb' as const,
       serial: dev.serial,
     }));
-    // USB diprioritaskan di urutan atas.
-    return [...usb, ...wifi];
   }
 
   private emitDiscovered(): void {
@@ -237,6 +200,15 @@ export class DeviceManager {
     this.online.set(deviceId, this.usbReady.has(deviceId) ? 'usb' : 'wifi');
   }
 
+  private handleFailure(deviceId: string, err: unknown): void {
+    if (shouldMarkOffline(err)) this.markOffline(deviceId);
+    // Sertifikat/izin HP berubah (mis. aplikasi di-install ulang): tawarkan "Sambungkan?" lagi.
+    if (isAuthError(err) && this.usbReady.has(deviceId) && !this.needsReconnect.has(deviceId)) {
+      this.needsReconnect.add(deviceId);
+      this.emitDiscovered();
+    }
+  }
+
   private markOffline(deviceId: string): void {
     if (this.online.get(deviceId) === null || this.online.get(deviceId) === undefined) return;
     this.online.set(deviceId, null);
@@ -251,7 +223,7 @@ export class DeviceManager {
 
   getClient(deviceId: string): ApiClient {
     const record = this.db.getDevice(deviceId);
-    if (!record) throw new DroidBridgeError('Perangkat belum dipasangkan.', 'NOT_PAIRED');
+    if (!record) throw new DroidBridgeError('Perangkat belum terhubung.', 'NOT_PAIRED');
     const endpoint = this.resolveEndpoint(deviceId, record);
     const cached = this.clients.get(deviceId);
     if (cached && cached.host === endpoint.host && cached.port === endpoint.port) return cached;
@@ -274,14 +246,14 @@ export class DeviceManager {
   async ensureOnlineClient(deviceId: string): Promise<ApiClient> {
     const client = this.getClient(deviceId);
     const record = this.db.getDevice(deviceId);
-    if (!record) throw new DroidBridgeError('Perangkat belum dipasangkan.', 'NOT_PAIRED');
-    // Host/port dapat berubah lewat discovery; getClient selalu membangun dari record terbaru.
+    if (!record) throw new DroidBridgeError('Perangkat belum terhubung.', 'NOT_PAIRED');
+    // Port USB dapat berubah; getClient selalu membangun dari record terbaru.
     try {
       const info = await client.getInfo();
       this.applyInfo(deviceId, info);
       return client;
     } catch (err) {
-      if (shouldMarkOffline(err)) this.markOffline(deviceId);
+      this.handleFailure(deviceId, err);
       throw err;
     }
   }
@@ -305,7 +277,7 @@ export class DeviceManager {
       this.applyInfo(deviceId, info);
       return info;
     } catch (err) {
-      if (shouldMarkOffline(err)) this.markOffline(deviceId);
+      this.handleFailure(deviceId, err);
       throw err;
     } finally {
       this.connecting.delete(deviceId);
@@ -323,7 +295,7 @@ export class DeviceManager {
           const info = await client.getInfo();
           this.applyInfo(record.id, info);
         } catch (err) {
-          if (shouldMarkOffline(err)) this.markOffline(record.id);
+          this.handleFailure(record.id, err);
         } finally {
           this.connecting.delete(record.id);
         }
@@ -341,19 +313,18 @@ export class DeviceManager {
 
   async pair(input: PairInput): Promise<PairedDevice> {
     const host = input.host.trim();
-    const code = input.code.trim();
     const clientName = input.name.trim() || 'Desktop';
-    if (!host) throw new DroidBridgeError('Alamat IP perangkat wajib diisi.', 'INVALID_INPUT');
+    if (!host) throw new DroidBridgeError('Perangkat USB tidak ditemukan.', 'INVALID_INPUT');
     if (!Number.isInteger(input.port) || input.port <= 0 || input.port > 65535) {
       throw new DroidBridgeError('Port perangkat tidak valid.', 'INVALID_INPUT');
     }
-    if (!/^\d{6}$/.test(code)) throw new DroidBridgeError('Kode pairing harus 6 digit angka.', 'INVALID_INPUT');
 
     const clientId = this.db.getOrCreateClientId();
     const result = await ApiClient.pair({
       host,
       port: input.port,
-      code,
+      // Hanya USB: HP menerima koneksi dari adb forward tanpa kode.
+      code: '',
       clientId,
       clientName,
     });
@@ -381,6 +352,7 @@ export class DeviceManager {
       infoJson: JSON.stringify(result.device),
     };
     this.db.upsertDevice(record);
+    this.needsReconnect.delete(id);
     this.setOnline(id);
     this.emitStatus(id);
     this.emitDiscovered();
@@ -394,6 +366,7 @@ export class DeviceManager {
       this.clients.delete(deviceId);
     }
     this.online.delete(deviceId);
+    this.needsReconnect.delete(deviceId);
     this.db.forgetDevice(deviceId);
 
     // Hapus cache thumbnail & preview perangkat.

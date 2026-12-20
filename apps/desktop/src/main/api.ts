@@ -215,11 +215,11 @@ export class ApiClient {
     try {
       json = JSON.parse(buffer.toString('utf8'));
     } catch {
-      throw new DroidBridgeError('Respons pairing bukan JSON yang valid.', 'INVALID_RESPONSE', res.status);
+      throw new DroidBridgeError('Respons saat menghubungkan bukan JSON yang valid.', 'INVALID_RESPONSE', res.status);
     }
     const parsed = PairResponseSchema.safeParse(json);
     if (!parsed.success) {
-      throw new DroidBridgeError('Respons pairing tidak sesuai protokol.', 'INVALID_RESPONSE', res.status);
+      throw new DroidBridgeError('Respons saat menghubungkan tidak sesuai protokol.', 'INVALID_RESPONSE', res.status);
     }
     if (!res.pin) {
       throw new DroidBridgeError('Tidak bisa membaca sertifikat perangkat untuk pinning.', 'NO_CERT');
@@ -244,7 +244,7 @@ export function parseApiError(status: number, body: Buffer): ApiError {
     }
   }
   if (status === 401 && code === 'HTTP_401') {
-    message = 'Token tidak valid atau sudah dicabut. Pairing ulang diperlukan.';
+    message = 'Token tidak valid atau sudah dicabut. Hubungkan ulang perangkat.';
   }
   return new ApiError(status, code, message);
 }

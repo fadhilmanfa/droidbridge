@@ -24,7 +24,6 @@ interface AppState {
   discovered: DiscoveredDevice[];
   usbStatuses: UsbDeviceStatus[];
   activeTab: TabId;
-  pairingOpen: boolean;
   transfers: Record<string, TransferProgress>;
   transferOrder: string[];
   transferCenterOpen: boolean;
@@ -41,7 +40,6 @@ interface AppState {
   setDiscovered: (devices: DiscoveredDevice[]) => void;
   setUsbStatus: (statuses: UsbDeviceStatus[]) => void;
   setActiveTab: (tab: TabId) => void;
-  setPairingOpen: (open: boolean) => void;
   setTransferCenterOpen: (open: boolean) => void;
   upsertTransfer: (progress: TransferProgress) => void;
   setSyncProgress: (progress: MediaSyncProgress | null) => void;
@@ -52,13 +50,25 @@ interface AppState {
 
 const CURRENT_DEVICE_KEY = 'droidbridge.currentDeviceId';
 
+/**
+ * Pilih perangkat aktif: pertahankan pilihan sekarang bila masih online,
+ * kalau tidak pindah ke HP lain yang online. Bila tidak ada yang online,
+ * pilihan lama dipertahankan (App menampilkan layar awal sampai HP terhubung lagi).
+ */
+function pickCurrentDevice(devices: PairedDevice[], preferredId: string | null): string | null {
+  const preferred = devices.find((d) => d.id === preferredId) ?? null;
+  if (preferred?.online) return preferred.id;
+  const online = devices.find((d) => d.online);
+  if (online) return online.id;
+  return preferred?.id ?? devices[0]?.id ?? null;
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   devices: [],
   currentDeviceId: null,
   discovered: [],
   usbStatuses: [],
   activeTab: 'gallery',
-  pairingOpen: false,
   transfers: {},
   transferOrder: [],
   transferCenterOpen: false,
@@ -77,8 +87,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         api.transfers.listActive(),
       ]);
       const stored = localStorage.getItem(CURRENT_DEVICE_KEY);
-      const validStored = devices.some((d) => d.id === stored) ? stored : null;
-      const currentDeviceId = validStored ?? devices[0]?.id ?? null;
+      const currentDeviceId = pickCurrentDevice(devices, stored);
       const transfers: Record<string, TransferProgress> = {};
       const transferOrder: string[] = [];
       for (const job of active) {
@@ -104,10 +113,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshDevices: async () => {
     const devices = await api.devices.list();
     set((state) => {
-      const stored = state.currentDeviceId;
-      const currentDeviceId = devices.some((d) => d.id === stored)
-        ? stored
-        : devices[0]?.id ?? null;
+      const currentDeviceId = pickCurrentDevice(devices, state.currentDeviceId);
       if (currentDeviceId) localStorage.setItem(CURRENT_DEVICE_KEY, currentDeviceId);
       return { devices, currentDeviceId };
     });
@@ -116,9 +122,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setDevices: (devices) =>
     set((state) => {
-      const currentDeviceId = devices.some((d) => d.id === state.currentDeviceId)
-        ? state.currentDeviceId
-        : devices[0]?.id ?? null;
+      const currentDeviceId = pickCurrentDevice(devices, state.currentDeviceId);
       if (currentDeviceId) localStorage.setItem(CURRENT_DEVICE_KEY, currentDeviceId);
       return { devices, currentDeviceId };
     }),
@@ -129,7 +133,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       const devices = exists
         ? state.devices.map((d) => (d.id === device.id ? device : d))
         : [...state.devices, device];
-      return { devices };
+      const currentDeviceId = pickCurrentDevice(devices, state.currentDeviceId);
+      if (currentDeviceId === state.currentDeviceId) return { devices };
+      if (currentDeviceId) localStorage.setItem(CURRENT_DEVICE_KEY, currentDeviceId);
+      return { devices, currentDeviceId, syncProgress: null };
     }),
 
   setCurrentDeviceId: (deviceId) => {
@@ -141,7 +148,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setDiscovered: (discovered) => set({ discovered }),
   setUsbStatus: (usbStatuses) => set({ usbStatuses }),
   setActiveTab: (activeTab) => set({ activeTab }),
-  setPairingOpen: (pairingOpen) => set({ pairingOpen }),
   setTransferCenterOpen: (transferCenterOpen) => set({ transferCenterOpen }),
 
   upsertTransfer: (progress) =>

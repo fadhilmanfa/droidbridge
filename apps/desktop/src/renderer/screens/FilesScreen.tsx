@@ -294,7 +294,7 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
               <EmptyState className="min-h-full"
                 icon={<FolderOpen className="h-6 w-6" />}
                 title="Perangkat sedang offline"
-                description="Sambungkan lagi HP lewat USB atau Wi-Fi untuk menjelajahi file."
+                description="Colok lagi HP lewat kabel USB untuk menjelajahi file."
               />
             )}
             {device.online && entriesLoading && entries.length === 0 && (

@@ -295,7 +295,7 @@ export class TransferManager {
     }
 
     const dbDevice = this.db.getDevice(input.deviceId);
-    if (!dbDevice) throw new DroidBridgeError('Perangkat belum dipasangkan.', 'NOT_PAIRED');
+    if (!dbDevice) throw new DroidBridgeError('Perangkat belum terhubung.', 'NOT_PAIRED');
     await this.devices.ensureOnlineClient(input.deviceId);
     mkdirSync(destination, { recursive: true });
 
@@ -466,7 +466,7 @@ export class TransferManager {
       throw new DroidBridgeError('Pilih minimal satu kategori atau folder untuk di-backup.', 'INVALID_INPUT');
     }
     if (!this.db.getDevice(input.deviceId)) {
-      throw new DroidBridgeError('Perangkat belum dipasangkan.', 'NOT_PAIRED');
+      throw new DroidBridgeError('Perangkat belum terhubung.', 'NOT_PAIRED');
     }
     await this.devices.ensureOnlineClient(input.deviceId);
 

@@ -65,7 +65,8 @@ export interface PairedDevice {
 export interface PairInput {
   host: string;
   port: number;
-  code: string;
+  /** Tidak dipakai lagi: koneksi hanya lewat USB, tanpa kode. */
+  code?: string;
   name: string;
 }
 

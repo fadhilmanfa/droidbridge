@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Loader2, Plus, RefreshCw, Waypoints, WifiOff } from 'lucide-react';
+import { useEffect } from 'react';
+import { Cable, Loader2, Waypoints } from 'lucide-react';
 import { api } from './lib/api';
-import { cleanError } from './lib/format';
 import { useAppStore, useCurrentDevice } from './store';
-import { Button } from './components/ui';
-import { PairingDialog } from './components/PairingDialog';
+import { StatusDot } from './components/ui';
+import { UsbConnectDialog } from './components/UsbConnectDialog';
 import { Sidebar } from './components/Sidebar';
 import { Toasts } from './components/Toasts';
 import { TransferCenter } from './components/TransferCenter';
@@ -14,16 +13,31 @@ import { GalleryScreen } from './screens/GalleryScreen';
 import { InfoScreen } from './screens/InfoScreen';
 
 const STEPS = [
-  { title: 'Pasang aplikasi DroidBridge di HP', desc: 'Tersedia untuk Android 8.0 ke atas.' },
+  { title: 'Buka aplikasi DroidBridge di HP', desc: 'Tersedia untuk Android 8.0 ke atas.' },
   {
-    title: 'Colokkan kabel USB, atau gunakan Wi-Fi yang sama',
-    desc: 'USB 3 dengan USB debugging aktif memberi kecepatan maksimal.',
+    title: 'Colok HP ke komputer dengan kabel data USB',
+    desc: 'Aktifkan USB debugging di HP, lalu setujui "Izinkan USB debugging".',
   },
-  { title: 'Masukkan kode pairing 6 digit', desc: 'Tekan “Pairing Baru” di HP untuk melihat kodenya.' },
+  { title: 'Klik OK saat HP terdeteksi', desc: 'HP langsung muncul di daftar perangkat.' },
 ];
 
+function usbStatusLabel(state: string): { text: string; tone: 'success' | 'warning' | 'danger' } {
+  switch (state) {
+    case 'device':
+      return { text: 'Terdeteksi', tone: 'success' };
+    case 'unauthorized':
+      return { text: 'Setujui "Izinkan USB debugging" di HP', tone: 'warning' };
+    case 'waiting_app':
+      return { text: 'Buka aplikasi DroidBridge di HP', tone: 'warning' };
+    case 'offline':
+      return { text: 'Offline — colok ulang kabel', tone: 'danger' };
+    default:
+      return { text: 'Bermasalah', tone: 'danger' };
+  }
+}
+
 function Welcome() {
-  const openPairing = useAppStore((state) => state.setPairingOpen);
+  const usbStatuses = useAppStore((state) => state.usbStatuses);
   return (
     <div className="flex h-full items-center justify-center p-8">
       <div className="w-full max-w-md">
@@ -32,7 +46,7 @@ function Welcome() {
           Transfer Android ke komputer.
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-zinc-500">
-          Galeri, file, dan backup media lewat USB atau Wi-Fi lokal — langsung, tanpa cloud.
+          Galeri, file, dan backup media lewat kabel USB — langsung, tanpa cloud.
         </p>
 
         <ol className="mt-8 space-y-4">
@@ -47,15 +61,27 @@ function Welcome() {
           ))}
         </ol>
 
-        <Button
-          variant="primary"
-          size="lg"
-          className="mt-9"
-          onClick={() => openPairing(true)}
-          icon={<Plus className="h-4 w-4" />}
-        >
-          Pairing perangkat
-        </Button>
+        <div className="mt-9 rounded-lg bg-white/[0.03] px-4 py-3">
+          {usbStatuses.length === 0 ? (
+            <p className="flex items-center gap-2 text-xs text-zinc-500">
+              <Cable className="h-3.5 w-3.5 shrink-0" />
+              Menunggu HP dicolok lewat USB...
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {usbStatuses.map((status) => {
+                const label = usbStatusLabel(status.state);
+                return (
+                  <li key={status.serial} className="flex items-center gap-2 text-xs">
+                    <StatusDot tone={label.tone} device />
+                    <span className="truncate text-zinc-200">{status.name ?? status.model ?? status.serial}</span>
+                    <span className="ml-auto shrink-0 text-zinc-500">{label.text}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -72,9 +98,6 @@ export default function App() {
   const upsertDevice = useAppStore((state) => state.upsertDevice);
   const setSyncProgress = useAppStore((state) => state.setSyncProgress);
   const upsertTransfer = useAppStore((state) => state.upsertTransfer);
-  const pushToast = useAppStore((state) => state.pushToast);
-  const refreshDevices = useAppStore((state) => state.refreshDevices);
-  const [reconnecting, setReconnecting] = useState(false);
 
   useEffect(() => {
     void init();
@@ -93,20 +116,6 @@ export default function App() {
     return () => unsubs.forEach((unsub) => unsub());
   }, [setDiscovered, setUsbStatus, upsertDevice, setSyncProgress, upsertTransfer]);
 
-  const handleReconnect = async () => {
-    if (!device) return;
-    setReconnecting(true);
-    try {
-      await api.device.getInfo(device.id, true);
-      await refreshDevices();
-      pushToast('success', `${device.name} terhubung kembali.`);
-    } catch (err) {
-      pushToast('error', cleanError(err));
-    } finally {
-      setReconnecting(false);
-    }
-  };
-
   return (
     <div className="flex h-screen overflow-hidden bg-[#0e0e10] text-zinc-100">
       <Sidebar />
@@ -115,29 +124,11 @@ export default function App() {
           <div className="flex flex-1 items-center justify-center">
             <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
           </div>
-        ) : !device ? (
+        ) : !device || !device.online ? (
+          // Tidak ada HP yang terhubung: kembali ke layar awal, jangan tetap di HP sebelumnya.
           <Welcome />
         ) : (
           <>
-            {!device.online && (
-              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.05] px-8 py-2">
-                <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-400">
-                  <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <span className="truncate">
-                    {device.name} offline — sambungkan USB atau Wi-Fi yang sama, dan pastikan aplikasi DroidBridge aktif.
-                  </span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  loading={reconnecting}
-                  onClick={() => void handleReconnect()}
-                  icon={<RefreshCw className="h-3.5 w-3.5" />}
-                >
-                  Hubungkan
-                </Button>
-              </div>
-            )}
             <div className="min-h-0 flex-1">
               {activeTab === 'gallery' && <GalleryScreen key={`gallery-${currentDeviceId}`} device={device} />}
               {activeTab === 'files' && <FilesScreen key={`files-${currentDeviceId}`} device={device} />}
@@ -148,7 +139,7 @@ export default function App() {
         )}
       </main>
       <TransferCenter />
-      <PairingDialog />
+      <UsbConnectDialog />
       <Toasts />
     </div>
   );

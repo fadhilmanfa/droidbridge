@@ -131,7 +131,6 @@ private fun DroidBridgeApp() {
     val scope = rememberCoroutineScope()
 
     val serverState by graph.server.state.collectAsState()
-    val pairingUi by graph.pairingStore.uiState.collectAsState()
 
     var tab by remember { mutableIntStateOf(0) }
     var deviceId by remember { mutableStateOf("") }
@@ -174,13 +173,10 @@ private fun DroidBridgeApp() {
         while (true) {
             delay(1000)
             now = System.currentTimeMillis()
-            if (graph.pairingStore.uiState.value.code != null) {
-                graph.pairingStore.currentUiState(now)
-            }
+            // Komputer bisa tersambung kapan saja (klik OK di PC): segarkan daftarnya.
+            clients = graph.pairingStore.listClients()
         }
     }
-
-    val remainingSeconds = ((pairingUi.expiresAtMs - now) / 1000).coerceAtLeast(0).toInt()
 
     Column(
         modifier = Modifier
@@ -245,9 +241,6 @@ private fun DroidBridgeApp() {
                 context = context,
                 graph = graph,
                 serverState = serverState,
-                pairingCode = pairingUi.code,
-                remainingSeconds = remainingSeconds,
-                attemptsLeft = pairingUi.attemptsLeft,
                 clients = clients,
                 permissionsOk = permissionsOk,
                 onRequestPermissions = { permissionLauncher.launch(requiredPermissions()) },
@@ -262,7 +255,6 @@ private fun DroidBridgeApp() {
                         ServerService.stop(context)
                     }
                 },
-                onNewPairing = { graph.pairingStore.generatePairingCode() },
             )
             1 -> FolderTab(
                 graph = graph,
@@ -365,24 +357,20 @@ private fun HomeTab(
     context: Context,
     graph: AppGraph,
     serverState: com.droidbridge.core.server.ServerState,
-    pairingCode: String?,
-    remainingSeconds: Int,
-    attemptsLeft: Int,
     clients: List<PairedClient>,
     permissionsOk: Boolean,
     onRequestPermissions: () -> Unit,
     onStartServer: () -> Unit,
     onStopServer: () -> Unit,
-    onNewPairing: () -> Unit,
 ) {
     AppCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = if (serverState.running) Color(0xFF34D399) else Color(0xFF64748B))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (serverState.running) "Server lokal aktif" else "Server lokal mati", fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text(if (serverState.running) "Siap" else "Server mati", fontWeight = FontWeight.SemiBold, color = Color.White)
                 Text(
-                    if (serverState.running) "Siap dihubungkan lewat USB atau Wi-Fi" else "Nyalakan untuk mulai menerima koneksi desktop",
+                    if (serverState.running) "Colok kabel USB ke komputer, lalu klik OK di aplikasi PC" else "Nyalakan supaya komputer bisa terhubung",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -392,12 +380,8 @@ private fun HomeTab(
             Spacer(Modifier.height(8.dp))
             Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
         }
-        if (serverState.running) {
-            Spacer(Modifier.height(12.dp))
-            InfoLine("Port server", serverState.port?.toString() ?: "—")
-            InfoLine("IP Wi-Fi", serverState.ipAddress ?: "Tidak terdeteksi")
-            InfoLine("Mode USB", "Aktif via ADB port-forward (otomatis)")
-        }
+        Spacer(Modifier.height(12.dp))
+        InfoLine("Komputer terhubung", clients.size.toString())
         Spacer(Modifier.height(14.dp))
         if (serverState.running) {
             OutlinedButton(onClick = onStopServer, modifier = Modifier.fillMaxWidth()) { Text("Hentikan server") }
@@ -405,63 +389,9 @@ private fun HomeTab(
             Button(onClick = onStartServer, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Nyalakan Koneksi Desktop Aktif")
+                Text("Nyalakan")
             }
         }
-    }
-
-    Spacer(Modifier.height(12.dp))
-
-    AppCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFA5B4FC))
-            Spacer(Modifier.width(8.dp))
-            Text("Pairing desktop", fontWeight = FontWeight.SemiBold, color = Color.White)
-        }
-        Spacer(Modifier.height(8.dp))
-        if (!serverState.running) {
-            Text("Nyalakan server terlebih dahulu, lalu tekan Pairing Baru.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (pairingCode != null && remainingSeconds > 0) {
-            Text("Masukkan kode ini di aplikasi desktop:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(10.dp))
-            Text(
-                pairingCode.chunked(3).joinToString(" "),
-                fontSize = 40.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = Color.White,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Berlaku $remainingSeconds detik · sisa percobaan $attemptsLeft",
-                fontSize = 12.sp,
-                color = Color(0xFFA5B4FC),
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onNewPairing, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Buat kode baru")
-            }
-        } else {
-            Text("Belum ada kode pairing aktif.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = onNewPairing, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Pairing Baru")
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Desktop terpasang: ${clients.size} perangkat",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 
     Spacer(Modifier.height(12.dp))
@@ -470,15 +400,14 @@ private fun HomeTab(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF7DD3FC))
             Spacer(Modifier.width(8.dp))
-            Text("Supaya transfer USB maksimal", fontWeight = FontWeight.SemiBold, color = Color.White)
+            Text("Cara menghubungkan", fontWeight = FontWeight.SemiBold, color = Color.White)
         }
         Spacer(Modifier.height(8.dp))
         Text(
             "1. Colok kabel data USB (bukan kabel charging saja).\n" +
                 "2. Aktifkan Opsi Developer → USB Debugging satu kali, lalu setujui prompt \"Izinkan USB debugging\" di HP.\n" +
-                "3. Jalankan server ini, lalu pairing dari desktop — perangkat akan muncul sebagai \"USB\".\n" +
-                "4. Untuk kecepatan >100 MB/s gunakan kabel & port USB 3.x; USB 2.0 mentok sekitar 35–40 MB/s.\n" +
-                "Tanpa kabel: desktop dan HP bisa terhubung lewat Wi-Fi yang sama (lebih lambat).",
+                "3. Klik OK di aplikasi komputer saat HP terdeteksi.\n" +
+                "4. Untuk kecepatan >100 MB/s gunakan kabel & port USB 3.x; USB 2.0 mentok sekitar 35–40 MB/s.",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             lineHeight = 19.sp,
@@ -549,14 +478,14 @@ private fun FolderTab(graph: AppGraph, roots: List<FsRoot>, onAdd: () -> Unit, o
 private fun DevicesTab(clients: List<PairedClient>, onRefresh: () -> Unit, onRevoke: (PairedClient) -> Unit) {
     AppCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Perangkat terpasang", fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.weight(1f))
+            Text("Perangkat terhubung", fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = onRefresh) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
             }
         }
         Spacer(Modifier.height(6.dp))
         if (clients.isEmpty()) {
-            Text("Belum ada desktop yang dipasangkan.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Belum ada desktop yang terhubung.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             clients.forEach { client ->
                 Row(
@@ -572,7 +501,7 @@ private fun DevicesTab(clients: List<PairedClient>, onRefresh: () -> Unit, onRev
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("Mencabut perangkat akan membatalkan token; desktop harus pairing ulang.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Mencabut perangkat akan membatalkan token; desktop harus menghubungkan ulang.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -619,6 +548,6 @@ private fun SettingsTab(
         InfoLine("Protokol", "v1")
         InfoLine("ID perangkat", deviceId)
         Spacer(Modifier.height(6.dp))
-        Text("Tidak ada data yang dikirim ke internet. Semua transfer hanya lewat USB atau jaringan lokal yang kamu pasangkan.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Tidak ada data yang dikirim ke internet. Semua transfer hanya lewat kabel USB.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
