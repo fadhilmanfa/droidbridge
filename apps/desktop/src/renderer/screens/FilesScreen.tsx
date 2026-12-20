@@ -179,7 +179,7 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
         })),
       });
       setTransferCenterOpen(true);
-      pushToast('success', `${selectedEntries.length} file masuk ke antrean transfer.`);
+      pushToast('success', selectedEntries.length > 2 ? `${selectedEntries.length} file akan disimpan sebagai satu file ZIP.` : `${selectedEntries.length} file masuk ke antrean transfer.`);
       setSelected(new Set());
     } catch (err) {
       pushToast('error', cleanError(err));
