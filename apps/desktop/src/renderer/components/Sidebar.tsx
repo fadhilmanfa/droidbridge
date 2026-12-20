@@ -1,5 +1,5 @@
+import { useEffect, useRef, type ForwardRefExoticComponent, type RefAttributes } from 'react';
 import {
-  ArchiveRestore,
   ArrowDownUp,
   Battery,
   BatteryCharging,
@@ -7,8 +7,6 @@ import {
   BatteryLow,
   BatteryMedium,
   ChevronsUpDown,
-  FolderOpen,
-  Images,
   Smartphone,
   Usb,
 } from 'lucide-react';
@@ -16,13 +14,69 @@ import type { TabId } from '../store';
 import { useAppStore, useCurrentDevice } from '../store';
 import { api } from '../lib/api';
 import { clsx, formatBytes } from '../lib/format';
+import { ArchiveIcon, FolderOpenIcon, ImageIcon, SmartphoneIcon } from '@animateicons/react/lucide';
 
-const NAV_ITEMS: { id: TabId; label: string; icon: typeof Images }[] = [
-  { id: 'gallery', label: 'Galeri', icon: Images },
-  { id: 'files', label: 'File', icon: FolderOpen },
-  { id: 'backup', label: 'Backup', icon: ArchiveRestore },
-  { id: 'info', label: 'Info perangkat', icon: Smartphone },
+/** Ikon beranimasi dari AnimateIcons (animateicons.in): dipicu lewat ref (saat diklik), bukan saat hover. */
+interface AnimatedIconHandle {
+  startAnimation: () => void;
+  stopAnimation: () => void;
+}
+type AnimatedIcon = ForwardRefExoticComponent<
+  { size?: number; className?: string } & RefAttributes<AnimatedIconHandle>
+>;
+
+const NAV_ITEMS: { id: TabId; label: string; icon: AnimatedIcon }[] = [
+  { id: 'gallery', label: 'Galeri', icon: ImageIcon },
+  { id: 'files', label: 'File', icon: FolderOpenIcon },
+  { id: 'backup', label: 'Backup', icon: ArchiveIcon },
+  { id: 'info', label: 'Info perangkat', icon: SmartphoneIcon },
 ];
+
+/** Lama animasi ikon sebelum dikembalikan ke posisi awal. */
+const ICON_ANIMATION_MS = 700;
+
+function NavButton({
+  label,
+  icon: Icon,
+  active,
+  onSelect,
+}: {
+  label: string;
+  icon: AnimatedIcon;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const iconRef = useRef<AnimatedIconHandle>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  const handleClick = () => {
+    onSelect();
+    iconRef.current?.startAnimation();
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => iconRef.current?.stopAnimation(), ICON_ANIMATION_MS);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      className={clsx(
+        'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] transition-colors',
+        active ? 'bg-white/[0.07] font-medium text-zinc-50' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100',
+      )}
+    >
+      <Icon
+        ref={iconRef}
+        size={16}
+        className={clsx('flex shrink-0 items-center', active ? 'text-zinc-200' : 'text-zinc-500')}
+      />
+      {label}
+    </button>
+  );
+}
 
 export function Sidebar() {
   const allDevices = useAppStore((state) => state.devices);
@@ -138,29 +192,15 @@ export function Sidebar() {
       </div>
 
       <nav className="mt-6 flex-1 space-y-0.5 overflow-y-auto px-3">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={clsx(
-                'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] transition-colors',
-                active
-                  ? 'bg-white/[0.07] font-medium text-zinc-50'
-                  : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100',
-              )}
-            >
-              <Icon
-                className={clsx('h-4 w-4 shrink-0', active ? 'text-zinc-200' : 'text-zinc-500')}
-                strokeWidth={1.8}
-              />
-              {item.label}
-            </button>
-          );
-        })}
+        {NAV_ITEMS.map((item) => (
+          <NavButton
+            key={item.id}
+            label={item.label}
+            icon={item.icon}
+            active={activeTab === item.id}
+            onSelect={() => setActiveTab(item.id)}
+          />
+        ))}
       </nav>
 
       <div className="px-3 pb-4">

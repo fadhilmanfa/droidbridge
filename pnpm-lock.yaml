@@ -197,6 +197,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@animateicons/react':
+        specifier: ^0.13.1
+        version: 0.13.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@droidbridge/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol-ts
@@ -288,6 +291,13 @@ importers:
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
 packages:
+
+  '@animateicons/react@0.13.1':
+    resolution: {integrity: sha512-eh8ajfiE1eWZeTsMX+oCWKUBEMc4pxi4R42xjqlrDi3ofWGHN5Ccs2V2hsiPK2T4fAOVGopCxljwgx2YiLKRBw==}
+    engines: {node: '>=18.17.0'}
+    peerDependencies:
+      react: ^18.0.0 || ^19.0.0
+      react-dom: ^18.0.0 || ^19.0.0
 
   '@babel/code-frame@7.29.20':
     resolution: {integrity: sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA==}
@@ -2328,6 +2338,11 @@ packages:
         optional: true
 
 snapshots:
+
+  '@animateicons/react@0.13.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@babel/code-frame@7.29.20':
     dependencies:
