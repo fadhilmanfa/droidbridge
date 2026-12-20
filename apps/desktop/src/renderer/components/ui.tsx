@@ -1,6 +1,6 @@
 import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, Clock, Info, Loader2, Smartphone, TriangleAlert, X } from 'lucide-react';
 import { clsx } from '../lib/format';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'outline';
@@ -138,17 +138,53 @@ export function Badge({
   );
 }
 
-const dotTone: Record<BadgeTone, string> = {
-  neutral: 'bg-zinc-500',
-  success: 'bg-emerald-400',
-  warning: 'bg-amber-400',
-  danger: 'bg-rose-400',
-  info: 'bg-sky-400',
-  accent: 'bg-indigo-400',
+const statusColor: Record<BadgeTone, string> = {
+  neutral: 'text-zinc-500',
+  success: 'text-emerald-400',
+  warning: 'text-amber-400',
+  danger: 'text-rose-400',
+  info: 'text-sky-400',
+  accent: 'text-indigo-400',
 };
 
-export function StatusDot({ tone = 'neutral', className }: { tone?: BadgeTone; className?: string }) {
-  return <span className={clsx('inline-block h-1.5 w-1.5 shrink-0 rounded-full', dotTone[tone], className)} />;
+/**
+ * Ikon status (pengganti titik warna):
+ * - success: ikon HP bila `device`, selain itu centang
+ * - warning: segitiga peringatan (caution)
+ * - danger: tanda seru dalam lingkaran
+ * - accent: sedang berjalan (spinner), info: info, neutral: menunggu (jam)
+ */
+export function StatusDot({
+  tone = 'neutral',
+  device = false,
+  className,
+}: {
+  tone?: BadgeTone;
+  /** Status koneksi perangkat: status "success" ditampilkan sebagai ikon HP. */
+  device?: boolean;
+  className?: string;
+}) {
+  const Icon =
+    tone === 'success'
+      ? device
+        ? Smartphone
+        : CircleCheck
+      : tone === 'warning'
+        ? TriangleAlert
+        : tone === 'danger'
+          ? CircleAlert
+          : tone === 'accent'
+            ? Loader2
+            : tone === 'info'
+              ? Info
+              : Clock;
+  return (
+    <Icon
+      aria-hidden
+      strokeWidth={2}
+      className={clsx('h-3.5 w-3.5 shrink-0', statusColor[tone], tone === 'accent' && 'animate-spin', className)}
+    />
+  );
 }
 
 export function Spinner({ className }: { className?: string }) {

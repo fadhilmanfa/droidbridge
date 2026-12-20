@@ -226,7 +226,11 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
             )}
             {!rootsLoading && !rootsError && roots.length === 0 && (
               <p className="px-2 py-2 text-xs leading-relaxed text-zinc-500">
-                Belum ada folder yang dibagikan. Di HP buka DroidBridge → Folder Dibagikan → tambahkan folder.
+                Belum ada folder yang dibagikan. Di HP buka DroidBridge
+                <ChevronRight className="mx-0.5 inline h-3 w-3 align-[-2px]" />
+                Folder Dibagikan
+                <ChevronRight className="mx-0.5 inline h-3 w-3 align-[-2px]" />
+                tambahkan folder.
               </p>
             )}
             {roots.map((root) => {
@@ -287,19 +291,19 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
 
           <div className="mt-2 min-h-0 flex-1 overflow-y-auto pb-6">
             {!device.online && (
-              <EmptyState
+              <EmptyState className="min-h-full"
                 icon={<FolderOpen className="h-6 w-6" />}
                 title="Perangkat sedang offline"
                 description="Sambungkan lagi HP lewat USB atau Wi-Fi untuk menjelajahi file."
               />
             )}
             {device.online && entriesLoading && entries.length === 0 && (
-              <div className="flex items-center justify-center py-16">
+              <div className="flex min-h-full items-center justify-center py-16">
                 <Spinner className="h-5 w-5" />
               </div>
             )}
             {device.online && entriesError && (
-              <EmptyState
+              <EmptyState className="min-h-full"
                 icon={<Folder className="h-6 w-6" />}
                 title="Gagal memuat folder"
                 description={entriesError}
@@ -311,10 +315,10 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
               />
             )}
             {device.online && !entriesLoading && !entriesError && entries.length === 0 && selectedRootId && (
-              <EmptyState icon={<FolderOpen className="h-6 w-6" />} title="Folder kosong" description="Tidak ada file atau subfolder di sini." />
+              <EmptyState className="min-h-full" icon={<FolderOpen className="h-6 w-6" />} title="Folder kosong" description="Tidak ada file atau subfolder di sini." />
             )}
             {!selectedRootId && device.online && !rootsLoading && !rootsError && (
-              <EmptyState
+              <EmptyState className="min-h-full"
                 icon={<FolderOpen className="h-6 w-6" />}
                 title="Pilih lokasi"
                 description="Pilih folder di sebelah kiri untuk melihat isinya."

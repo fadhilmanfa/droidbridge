@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArchiveRestore, FolderOpen } from 'lucide-react';
+import { AlertTriangle, ArchiveRestore, ArrowRight, FolderOpen } from 'lucide-react';
 import {
   MEDIA_BACKUP_PRESETS,
   type BackupHistoryEntry,
@@ -396,10 +396,11 @@ export function BackupScreen({ device }: { device: PairedDevice }) {
                         <button
                           type="button"
                           onClick={() => void api.shell.openPath(entry.destination).catch((err) => pushToast('error', cleanError(err)))}
-                          className="mt-1 text-[11px] text-zinc-500 transition-colors hover:text-zinc-200"
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] text-zinc-500 transition-colors hover:text-zinc-200"
                           title={entry.destination}
                         >
-                          Buka {basename(entry.destination) || 'folder'} →
+                          Buka {basename(entry.destination) || 'folder'}
+                          <ArrowRight className="h-3 w-3" />
                         </button>
                       )}
                     </div>
