@@ -21,6 +21,7 @@
     "desktop:test": "pnpm --filter @droidbridge/desktop test",
     "desktop:typecheck": "pnpm --filter @droidbridge/desktop typecheck",
     "android:build": "node scripts/gradle.mjs assembleDebug",
+    "android:run": "node scripts/run-android.mjs",
     "android:test": "node scripts/gradle.mjs testDebugUnitTest",
     "test": "pnpm --filter @droidbridge/protocol test && pnpm --filter @droidbridge/desktop test",
     "typecheck": "pnpm --filter @droidbridge/protocol typecheck && pnpm --filter @droidbridge/desktop typecheck",

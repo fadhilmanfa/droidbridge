@@ -19,6 +19,12 @@ import { cleanError, clsx, formatBytes, formatDateTime } from '../lib/format';
 import { useAppStore } from '../store';
 import { Button, Checkbox, EmptyState, PageHeader, SectionLabel, Spinner } from '../components/ui';
 
+// Cache isi folder & lokasi per sesi aplikasi: data lama langsung ditampilkan,
+// lalu diperbarui di belakang layar begitu respons dari HP masuk.
+const rootsCache = new Map<string, FsRoot[]>();
+const entriesCache = new Map<string, FsEntry[]>();
+const entriesKey = (deviceId: string, rootId: string, parentId?: string) => `${deviceId}|${rootId}|${parentId ?? ''}`;
+
 interface FolderCrumb {
   docId?: string;
   name: string;
@@ -41,6 +47,8 @@ function entryIcon(entry: FsEntry) {
 export function FilesScreen({ device }: { device: PairedDevice }) {
   const pushToast = useAppStore((state) => state.pushToast);
   const setTransferCenterOpen = useAppStore((state) => state.setTransferCenterOpen);
+  const beginTask = useAppStore((state) => state.beginTask);
+  const endTask = useAppStore((state) => state.endTask);
   const [roots, setRoots] = useState<FsRoot[]>([]);
   const [rootsLoading, setRootsLoading] = useState(false);
   const [rootsError, setRootsError] = useState<string | null>(null);
@@ -53,13 +61,29 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
   const [importing, setImporting] = useState(false);
   const requestSeq = useRef(0);
 
+  // Bersihkan kartu progress bila layar ditinggalkan saat masih memuat.
+  useEffect(
+    () => () => {
+      endTask('files-roots');
+      endTask('files-entries');
+    },
+    [endTask],
+  );
+
   const selectedRoot = useMemo(() => roots.find((r) => r.rootId === selectedRootId) ?? null, [roots, selectedRootId]);
 
   const loadRoots = useCallback(async () => {
-    setRootsLoading(true);
+    const cached = rootsCache.get(device.id);
+    if (cached) {
+      setRoots(cached);
+      setSelectedRootId((current) => current ?? cached[0]?.rootId ?? null);
+    }
+    setRootsLoading(!cached);
     setRootsError(null);
+    beginTask({ id: 'files-roots', label: 'Memuat lokasi penyimpanan' });
     try {
       const res = await api.fs.roots(device.id);
+      rootsCache.set(device.id, res.roots);
       setRoots(res.roots);
       setSelectedRootId((current) => {
         if (current && res.roots.some((r) => r.rootId === current)) return current;
@@ -69,31 +93,43 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
       setRootsError(cleanError(err));
     } finally {
       setRootsLoading(false);
+      endTask('files-roots');
     }
-  }, [device.id]);
+  }, [device.id, beginTask, endTask]);
 
   const loadEntries = useCallback(
     async (rootId: string, parentId: string | undefined) => {
       const seq = ++requestSeq.current;
+      const key = entriesKey(device.id, rootId, parentId);
+      const cached = entriesCache.get(key);
+      // Tampilkan isi terakhir yang diketahui (bila ada) sambil mengambil yang terbaru.
+      setEntries(cached ?? []);
       setEntriesLoading(true);
       setEntriesError(null);
       setSelected(new Set());
+      beginTask({ id: 'files-entries', label: 'Memuat isi folder' });
       try {
         const res = await api.fs.entries(device.id, rootId, parentId);
         if (requestSeq.current !== seq) return;
         const sorted = [...res.entries].sort(
           (a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name, 'id-ID'),
         );
+        entriesCache.set(key, sorted);
         setEntries(sorted);
+        // Pilihan yang sudah dibuat pada data cache tetap dipertahankan bila item masih ada.
+        setSelected((prev) => new Set([...prev].filter((id) => sorted.some((e) => e.docId === id))));
       } catch (err) {
         if (requestSeq.current !== seq) return;
-        setEntries([]);
-        setEntriesError(cleanError(err));
+        if (!cached) setEntries([]);
+        setEntriesError(cached ? null : cleanError(err));
       } finally {
-        if (requestSeq.current === seq) setEntriesLoading(false);
+        if (requestSeq.current === seq) {
+          setEntriesLoading(false);
+          endTask('files-entries');
+        }
       }
     },
-    [device.id],
+    [device.id, beginTask, endTask],
   );
 
   useEffect(() => {
@@ -179,7 +215,7 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
         })),
       });
       setTransferCenterOpen(true);
-      pushToast('success', `${selectedEntries.length} file masuk ke antrean transfer.`);
+      pushToast('success', selectedEntries.length > 2 ? `${selectedEntries.length} file akan disimpan sebagai satu file ZIP.` : `${selectedEntries.length} file masuk ke antrean transfer.`);
       setSelected(new Set());
     } catch (err) {
       pushToast('error', cleanError(err));
@@ -226,7 +262,11 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
             )}
             {!rootsLoading && !rootsError && roots.length === 0 && (
               <p className="px-2 py-2 text-xs leading-relaxed text-zinc-500">
-                Belum ada folder yang dibagikan. Di HP buka DroidBridge → Folder Dibagikan → tambahkan folder.
+                Belum ada folder yang dibagikan. Di HP buka DroidBridge
+                <ChevronRight className="mx-0.5 inline h-3 w-3 align-[-2px]" />
+                Folder Dibagikan
+                <ChevronRight className="mx-0.5 inline h-3 w-3 align-[-2px]" />
+                tambahkan folder.
               </p>
             )}
             {roots.map((root) => {
@@ -287,19 +327,19 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
 
           <div className="mt-2 min-h-0 flex-1 overflow-y-auto pb-6">
             {!device.online && (
-              <EmptyState
+              <EmptyState className="min-h-full"
                 icon={<FolderOpen className="h-6 w-6" />}
                 title="Perangkat sedang offline"
-                description="Sambungkan lagi HP lewat USB atau Wi-Fi untuk menjelajahi file."
+                description="Colok lagi HP lewat kabel USB untuk menjelajahi file."
               />
             )}
             {device.online && entriesLoading && entries.length === 0 && (
-              <div className="flex items-center justify-center py-16">
+              <div className="flex min-h-full items-center justify-center py-16">
                 <Spinner className="h-5 w-5" />
               </div>
             )}
             {device.online && entriesError && (
-              <EmptyState
+              <EmptyState className="min-h-full"
                 icon={<Folder className="h-6 w-6" />}
                 title="Gagal memuat folder"
                 description={entriesError}
@@ -311,10 +351,10 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
               />
             )}
             {device.online && !entriesLoading && !entriesError && entries.length === 0 && selectedRootId && (
-              <EmptyState icon={<FolderOpen className="h-6 w-6" />} title="Folder kosong" description="Tidak ada file atau subfolder di sini." />
+              <EmptyState className="min-h-full" icon={<FolderOpen className="h-6 w-6" />} title="Folder kosong" description="Tidak ada file atau subfolder di sini." />
             )}
             {!selectedRootId && device.online && !rootsLoading && !rootsError && (
-              <EmptyState
+              <EmptyState className="min-h-full"
                 icon={<FolderOpen className="h-6 w-6" />}
                 title="Pilih lokasi"
                 description="Pilih folder di sebelah kiri untuk melihat isinya."

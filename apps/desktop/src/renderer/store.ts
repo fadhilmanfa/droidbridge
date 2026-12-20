@@ -18,13 +18,18 @@ export interface ToastItem {
   message: string;
 }
 
+export interface BackgroundTask {
+  id: string;
+  label: string;
+  detail?: string;
+}
+
 interface AppState {
   devices: PairedDevice[];
   currentDeviceId: string | null;
   discovered: DiscoveredDevice[];
   usbStatuses: UsbDeviceStatus[];
   activeTab: TabId;
-  pairingOpen: boolean;
   transfers: Record<string, TransferProgress>;
   transferOrder: string[];
   transferCenterOpen: boolean;
@@ -32,6 +37,8 @@ interface AppState {
   settings: AppSettings | null;
   toasts: ToastItem[];
   ready: boolean;
+  tasks: Record<string, BackgroundTask>;
+  taskOrder: string[];
 
   init: () => Promise<void>;
   refreshDevices: () => Promise<PairedDevice[]>;
@@ -41,16 +48,30 @@ interface AppState {
   setDiscovered: (devices: DiscoveredDevice[]) => void;
   setUsbStatus: (statuses: UsbDeviceStatus[]) => void;
   setActiveTab: (tab: TabId) => void;
-  setPairingOpen: (open: boolean) => void;
   setTransferCenterOpen: (open: boolean) => void;
   upsertTransfer: (progress: TransferProgress) => void;
   setSyncProgress: (progress: MediaSyncProgress | null) => void;
   setSettings: (settings: AppSettings) => void;
   pushToast: (kind: ToastKind, message: string) => void;
   dismissToast: (id: string) => void;
+  beginTask: (task: BackgroundTask) => void;
+  endTask: (id: string) => void;
 }
 
 const CURRENT_DEVICE_KEY = 'droidbridge.currentDeviceId';
+
+/**
+ * Pilih perangkat aktif: pertahankan pilihan sekarang bila masih online,
+ * kalau tidak pindah ke HP lain yang online. Bila tidak ada yang online,
+ * pilihan lama dipertahankan (App menampilkan layar awal sampai HP terhubung lagi).
+ */
+function pickCurrentDevice(devices: PairedDevice[], preferredId: string | null): string | null {
+  const preferred = devices.find((d) => d.id === preferredId) ?? null;
+  if (preferred?.online) return preferred.id;
+  const online = devices.find((d) => d.online);
+  if (online) return online.id;
+  return preferred?.id ?? devices[0]?.id ?? null;
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   devices: [],
@@ -58,7 +79,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   discovered: [],
   usbStatuses: [],
   activeTab: 'gallery',
-  pairingOpen: false,
   transfers: {},
   transferOrder: [],
   transferCenterOpen: false,
@@ -66,6 +86,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   settings: null,
   toasts: [],
   ready: false,
+  tasks: {},
+  taskOrder: [],
 
   init: async () => {
     try {
@@ -77,8 +99,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         api.transfers.listActive(),
       ]);
       const stored = localStorage.getItem(CURRENT_DEVICE_KEY);
-      const validStored = devices.some((d) => d.id === stored) ? stored : null;
-      const currentDeviceId = validStored ?? devices[0]?.id ?? null;
+      const currentDeviceId = pickCurrentDevice(devices, stored);
       const transfers: Record<string, TransferProgress> = {};
       const transferOrder: string[] = [];
       for (const job of active) {
@@ -104,10 +125,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshDevices: async () => {
     const devices = await api.devices.list();
     set((state) => {
-      const stored = state.currentDeviceId;
-      const currentDeviceId = devices.some((d) => d.id === stored)
-        ? stored
-        : devices[0]?.id ?? null;
+      const currentDeviceId = pickCurrentDevice(devices, state.currentDeviceId);
       if (currentDeviceId) localStorage.setItem(CURRENT_DEVICE_KEY, currentDeviceId);
       return { devices, currentDeviceId };
     });
@@ -116,9 +134,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setDevices: (devices) =>
     set((state) => {
-      const currentDeviceId = devices.some((d) => d.id === state.currentDeviceId)
-        ? state.currentDeviceId
-        : devices[0]?.id ?? null;
+      const currentDeviceId = pickCurrentDevice(devices, state.currentDeviceId);
       if (currentDeviceId) localStorage.setItem(CURRENT_DEVICE_KEY, currentDeviceId);
       return { devices, currentDeviceId };
     }),
@@ -129,7 +145,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       const devices = exists
         ? state.devices.map((d) => (d.id === device.id ? device : d))
         : [...state.devices, device];
-      return { devices };
+      const currentDeviceId = pickCurrentDevice(devices, state.currentDeviceId);
+      if (currentDeviceId === state.currentDeviceId) return { devices };
+      if (currentDeviceId) localStorage.setItem(CURRENT_DEVICE_KEY, currentDeviceId);
+      return { devices, currentDeviceId, syncProgress: null };
     }),
 
   setCurrentDeviceId: (deviceId) => {
@@ -141,7 +160,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setDiscovered: (discovered) => set({ discovered }),
   setUsbStatus: (usbStatuses) => set({ usbStatuses }),
   setActiveTab: (activeTab) => set({ activeTab }),
-  setPairingOpen: (pairingOpen) => set({ pairingOpen }),
   setTransferCenterOpen: (transferCenterOpen) => set({ transferCenterOpen }),
 
   upsertTransfer: (progress) =>
@@ -175,6 +193,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+
+  beginTask: (task) =>
+    set((state) => ({
+      tasks: { ...state.tasks, [task.id]: task },
+      taskOrder: state.taskOrder.includes(task.id) ? state.taskOrder : [...state.taskOrder, task.id],
+    })),
+
+  endTask: (id) =>
+    set((state) => {
+      if (!state.tasks[id]) return state;
+      const tasks = { ...state.tasks };
+      delete tasks[id];
+      return { tasks, taskOrder: state.taskOrder.filter((t) => t !== id) };
+    }),
 }));
 
 export function useCurrentDevice(): PairedDevice | null {

@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { AdbClient, adbCandidates, resolveAdbPath } from './adb.js';
 import { AppDatabase } from './db.js';
 import { DeviceManager } from './deviceManager.js';
-import { DeviceDiscovery } from './discovery.js';
 import { EventBus } from './events.js';
 import { forwardEvents, registerIpc, sendToWindows } from './ipc.js';
 import { MediaCache } from './mediaCache.js';
@@ -95,7 +94,6 @@ async function bootstrap(): Promise<void> {
   db = new AppDatabase(join(dataDir, 'droidbridge.db'));
   const codec = createElectronCodec(safeStorage);
   const events = new EventBus();
-  const discovery = new DeviceDiscovery();
 
   const adb = resolveAdbPath(
     adbCandidates({
@@ -112,7 +110,6 @@ async function bootstrap(): Promise<void> {
     codec,
     events,
     cacheDir: join(dataDir, 'cache'),
-    discovery,
     usb,
   });
   const transfers = new TransferManager({ db, devices, events });

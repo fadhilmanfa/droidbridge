@@ -2,11 +2,6 @@ package com.droidbridge.core.server
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.droidbridge.core.protocol.PAIRING_CODE_LENGTH
-import com.droidbridge.core.protocol.PAIRING_CODE_TTL_SECONDS
-import com.droidbridge.core.protocol.PAIRING_MAX_ATTEMPTS
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -22,83 +17,24 @@ data class PairedClient(
     val createdAt: Long,
 )
 
-data class PairingUiState(
-    val code: String? = null,
-    val expiresAtMs: Long = 0L,
-    val attemptsLeft: Int = 0,
-)
-
 sealed interface PairOutcome {
     data class Success(val token: String, val client: PairedClient) : PairOutcome
     data class Failure(val httpStatus: Int, val code: String, val message: String) : PairOutcome
 }
 
 /**
- * Menyimpan client yang sudah dipasangkan (hanya hash token) dan kode pairing sekali pakai.
- * Kode pairing berlaku 120 detik, maksimal 5 percobaan.
+ * Menyimpan komputer yang sudah terhubung (hanya hash token).
+ * Koneksi hanya lewat USB: server cuma mendengarkan di 127.0.0.1 (dijangkau lewat `adb forward`),
+ * dan komputer itu sudah diizinkan lewat prompt "Izinkan USB debugging" di HP, jadi tidak perlu kode.
  */
 class PairingStore(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("droidbridge_pairing", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val random = SecureRandom()
-    private val _uiState = MutableStateFlow(PairingUiState())
-    val uiState: StateFlow<PairingUiState> = _uiState
-
-    private var activeCode: String? = null
-    private var expiresAtMs: Long = 0L
-    private var attemptsLeft: Int = 0
 
     @Synchronized
-    fun generatePairingCode(now: Long = System.currentTimeMillis()): PairingUiState {
-        val code = buildString {
-            repeat(PAIRING_CODE_LENGTH) { append(random.nextInt(10)) }
-        }
-        activeCode = code
-        expiresAtMs = now + PAIRING_CODE_TTL_SECONDS * 1000L
-        attemptsLeft = PAIRING_MAX_ATTEMPTS
-        val state = PairingUiState(code, expiresAtMs, attemptsLeft)
-        _uiState.value = state
-        return state
-    }
-
-    @Synchronized
-    fun currentUiState(now: Long = System.currentTimeMillis()): PairingUiState {
-        if (activeCode != null && now >= expiresAtMs) clearCode()
-        return _uiState.value
-    }
-
-    @Synchronized
-    fun clearCode() {
-        activeCode = null
-        expiresAtMs = 0L
-        attemptsLeft = 0
-        _uiState.value = PairingUiState()
-    }
-
-    @Synchronized
-    fun pair(code: String, clientId: String, clientName: String, now: Long = System.currentTimeMillis()): PairOutcome {
-        val currentCode = activeCode
-        if (currentCode == null) {
-            return PairOutcome.Failure(400, "NO_ACTIVE_CODE", "Tidak ada sesi pairing aktif. Tekan \"Pairing Baru\" di HP terlebih dahulu.")
-        }
-        if (now >= expiresAtMs) {
-            clearCode()
-            return PairOutcome.Failure(400, "CODE_EXPIRED", "Kode pairing sudah kedaluwarsa. Buat kode baru di HP.")
-        }
-        if (attemptsLeft <= 0) {
-            clearCode()
-            return PairOutcome.Failure(429, "TOO_MANY_ATTEMPTS", "Terlalu banyak percobaan. Buat kode pairing baru di HP.")
-        }
-        if (code != currentCode) {
-            attemptsLeft -= 1
-            if (attemptsLeft <= 0) {
-                clearCode()
-                return PairOutcome.Failure(429, "TOO_MANY_ATTEMPTS", "Terlalu banyak percobaan. Buat kode pairing baru di HP.")
-            }
-            _uiState.value = _uiState.value.copy(attemptsLeft = attemptsLeft)
-            return PairOutcome.Failure(401, "INVALID_CODE", "Kode pairing salah. Sisa percobaan: $attemptsLeft.")
-        }
+    fun pairTrusted(clientId: String, clientName: String, now: Long = System.currentTimeMillis()): PairOutcome {
         if (clientId.isBlank() || clientName.isBlank()) {
             return PairOutcome.Failure(400, "INVALID_REQUEST", "clientId dan clientName wajib diisi.")
         }
@@ -111,7 +47,6 @@ class PairingStore(context: Context) {
         )
         val clients = loadClients().filterNot { it.clientId == client.clientId } + client
         saveClients(clients)
-        clearCode()
         return PairOutcome.Success(token, client)
     }
 

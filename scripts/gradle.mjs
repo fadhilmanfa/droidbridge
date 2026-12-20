@@ -30,12 +30,19 @@ if (!env.ANDROID_HOME && existsSync(localSdk)) {
 let javaHome = process.env.DROIDBRIDGE_JAVA_HOME || process.env.JAVA_HOME;
 if (!javaHome && isWindows) {
   // Cari JDK Temurin yang terpasang lewat winget bila JAVA_HOME belum diatur.
+  // Proyek ini memakai toolchain 21 dan Gradle 8.14 belum mendukung JDK 25+.
   try {
     const base = 'C:\\Program Files\\Eclipse Adoptium';
-    const jdk = readdirSync(base)
-      .filter((name) => name.startsWith('jdk-'))
-      .sort()
-      .pop();
+    const jdks = readdirSync(base).filter((name) => name.startsWith('jdk-'));
+    const major = (name) => Number(/^jdk-(\d+)/.exec(name)?.[1] ?? 0);
+    const jdk =
+      jdks.find((name) => major(name) === 21) ??
+      jdks
+        .filter((name) => {
+          const v = major(name);
+          return v >= 17 && v <= 24;
+        })
+        .sort((a, b) => major(b) - major(a))[0];
     if (jdk) javaHome = join(base, jdk);
   } catch {
     // abaikan; gradle akan melapor jika JAVA_HOME tidak ada

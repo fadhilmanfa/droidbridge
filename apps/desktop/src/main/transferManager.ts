@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import {
   type BackupHistoryEntry,
   type FsRootsResponse,
@@ -26,6 +27,7 @@ import type { DeviceManager } from './deviceManager.js';
 import { DroidBridgeError, errorMessage, isAbortError } from './errors.js';
 import type { EventBus } from './events.js';
 import { sanitizeSegment, uniqueDestinationPath } from './pathUtils.js';
+import { writeZip, type ZipSource } from './zipWriter.js';
 
 export interface TransferManagerOptions {
   db: AppDatabase;
@@ -80,6 +82,17 @@ interface BackupPayload {
 }
 
 const EMIT_INTERVAL_MS = 125;
+/** Impor lebih dari jumlah ini dibungkus menjadi satu file ZIP. */
+const ZIP_THRESHOLD = 2;
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+function zipFileName(deviceName: string, at: Date): string {
+  const stamp = `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())} ${pad2(at.getHours())}.${pad2(at.getMinutes())}.${pad2(at.getSeconds())}`;
+  return sanitizeSegment(`DroidBridge ${deviceName} ${stamp}.zip`);
+}
 
 function abortError(): DOMException {
   return new DOMException('Aborted', 'AbortError');
@@ -295,7 +308,7 @@ export class TransferManager {
     }
 
     const dbDevice = this.db.getDevice(input.deviceId);
-    if (!dbDevice) throw new DroidBridgeError('Perangkat belum dipasangkan.', 'NOT_PAIRED');
+    if (!dbDevice) throw new DroidBridgeError('Perangkat belum terhubung.', 'NOT_PAIRED');
     await this.devices.ensureOnlineClient(input.deviceId);
     mkdirSync(destination, { recursive: true });
 
@@ -329,8 +342,9 @@ export class TransferManager {
 
     const jobId = randomUUID();
     const bytesTotal = tasks.reduce((sum, t) => sum + Math.max(0, t.sourceSizeBytes), 0);
-    const label = `Impor ${tasks.length} file ke PC`;
-    const payloadJson = JSON.stringify({ destination, mediaIds, fsItems });
+    const zipName = tasks.length > ZIP_THRESHOLD ? zipFileName(dbDevice.name, new Date(this.now())) : null;
+    const label = zipName ? `Impor ${tasks.length} file ke PC (ZIP)` : `Impor ${tasks.length} file ke PC`;
+    const payloadJson = JSON.stringify({ destination, mediaIds, fsItems, zipName });
     this.db.insertJob({
       id: jobId,
       type: 'import',
@@ -359,7 +373,7 @@ export class TransferManager {
       });
     }
     this.emitProgress(job, true);
-    void this.runImport(input.deviceId, destination, tasks, job).catch((err) => {
+    void this.runImport(input.deviceId, destination, tasks, job, zipName).catch((err) => {
       // Jaring pengaman terakhir; runImport sudah menangani error.
       if (this.active.has(jobId)) {
         this.finishJob(job, job.controller.signal.aborted ? 'cancelled' : 'failed', errorMessage(err));
@@ -386,15 +400,20 @@ export class TransferManager {
     destination: string,
     tasks: DownloadTask[],
     job: ActiveJob,
+    zipName: string | null = null,
   ): Promise<void> {
     const signal = job.controller.signal;
     const client = this.devices.getClient(deviceId);
     const tuning = this.computeTuning(deviceId, tasks.length);
     const concurrency = tuning.concurrency;
+    // Mode ZIP: unduh dulu ke folder sementara di tujuan, lalu bungkus jadi satu arsip.
+    const staging = zipName ? join(destination, `.droidbridge-${job.state.jobId}`) : null;
+    const downloadDir = staging ?? destination;
+    const staged: Array<{ index: number; source: ZipSource }> = [];
     const reserved = new Set<string>();
     const allocate = (name: string): string => {
       // uniqueDestinationPath memeriksa existsSync + reserved (mencegah tabrakan antar worker).
-      const candidate = uniqueDestinationPath(destination, sanitizeSegment(name), (p) =>
+      const candidate = uniqueDestinationPath(downloadDir, sanitizeSegment(name), (p) =>
         reserved.has(p.toLowerCase()),
       );
       reserved.add(candidate.toLowerCase());
@@ -402,12 +421,13 @@ export class TransferManager {
     };
 
     try {
+      if (staging) mkdirSync(staging, { recursive: true });
       job.state.status = 'running';
       this.emitProgress(job, true);
       await runPool(
         tasks,
         concurrency,
-        async (task) => {
+        async (task, index) => {
           if (signal.aborted) throw abortError();
           const destinationPath = allocate(task.name);
           job.state.currentFile = task.name;
@@ -429,6 +449,7 @@ export class TransferManager {
               t.totalBytes = result.totalBytes;
               t.done = true;
             }
+            if (staging) staged.push({ index, source: { path: destinationPath, name: basename(destinationPath) } });
             this.emitProgress(job, false);
           } catch (err) {
             if (signal.aborted || isAbortError(err)) throw err;
@@ -439,6 +460,17 @@ export class TransferManager {
         },
         signal,
       );
+      if (zipName && staged.length > 0) {
+        const zipPath = uniqueDestinationPath(destination, zipName);
+        job.state.currentFile = `Membuat ${basename(zipPath)}`;
+        this.emitProgress(job, true);
+        const sources = staged.sort((a, b) => a.index - b.index).map((entry) => entry.source);
+        await writeZip(zipPath, sources, {
+          signal,
+          // Hapus file sementara begitu masuk arsip agar ruang disk tidak terpakai dua kali.
+          onEntryDone: (source) => rm(source.path, { force: true }),
+        });
+      }
       const failed = job.state.filesFailed;
       this.finishJob(
         job,
@@ -451,6 +483,8 @@ export class TransferManager {
       } else {
         this.finishJob(job, 'failed', errorMessage(err));
       }
+    } finally {
+      if (staging) rmSync(staging, { recursive: true, force: true });
     }
   }
 
@@ -466,7 +500,7 @@ export class TransferManager {
       throw new DroidBridgeError('Pilih minimal satu kategori atau folder untuk di-backup.', 'INVALID_INPUT');
     }
     if (!this.db.getDevice(input.deviceId)) {
-      throw new DroidBridgeError('Perangkat belum dipasangkan.', 'NOT_PAIRED');
+      throw new DroidBridgeError('Perangkat belum terhubung.', 'NOT_PAIRED');
     }
     await this.devices.ensureOnlineClient(input.deviceId);
 

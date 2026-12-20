@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { RefreshCw, Trash2, WifiOff, Zap } from 'lucide-react';
+import { Cable, RefreshCw, Trash2, Zap } from 'lucide-react';
 import type { PairedDevice } from '@droidbridge/protocol';
 import { api } from '../lib/api';
 import {
@@ -7,7 +7,6 @@ import {
   clsx,
   formatBytes,
   formatDateTime,
-  formatFingerprintFull,
 } from '../lib/format';
 import { useAppStore } from '../store';
 import { Button, EmptyState, Modal, PageHeader, ProgressBar, SectionLabel, StatusDot } from '../components/ui';
@@ -50,7 +49,7 @@ export function InfoScreen({ device }: { device: PairedDevice }) {
       await api.devices.forget(device.id);
       await refreshDevices();
       setConfirmForget(false);
-      pushToast('success', 'Perangkat dilupakan. Kamu bisa pairing ulang kapan saja.');
+      pushToast('success', 'Perangkat dilupakan. Kamu bisa menghubungkan ulang kapan saja.');
     } catch (err) {
       pushToast('error', cleanError(err));
     } finally {
@@ -64,9 +63,9 @@ export function InfoScreen({ device }: { device: PairedDevice }) {
         <ScreenHeader device={device} busy={busy} onRefresh={() => void handleRefresh()} />
         <EmptyState
           className="flex-1"
-          icon={<WifiOff className="h-6 w-6" />}
+          icon={<Cable className="h-6 w-6" />}
           title="Perangkat sedang offline"
-          description="Aktifkan DroidBridge di HP dan pastikan keduanya di Wi-Fi yang sama, lalu muat ulang info."
+          description="Colok kabel USB dan buka aplikasi DroidBridge di HP, lalu coba lagi."
           action={
             <Button variant="secondary" loading={busy} onClick={() => void handleRefresh()} icon={<RefreshCw className="h-3.5 w-3.5" />}>
               Coba hubungkan
@@ -90,7 +89,7 @@ export function InfoScreen({ device }: { device: PairedDevice }) {
           <div className="flex items-center gap-2.5">
             <h2 className="text-2xl font-semibold tracking-tight text-zinc-50">{info.deviceName}</h2>
             <span className="flex items-center gap-1.5 text-xs text-zinc-500">
-              <StatusDot tone={device.online ? 'success' : 'warning'} />
+              <StatusDot tone={device.online ? 'success' : 'warning'} device />
               {device.online ? 'Online' : 'Offline'}
             </span>
           </div>
@@ -138,15 +137,11 @@ export function InfoScreen({ device }: { device: PairedDevice }) {
         </div>
 
         <div className="mt-10">
-          <SectionLabel>Koneksi & keamanan</SectionLabel>
+          <SectionLabel>Koneksi</SectionLabel>
           <div className="mt-2 divide-y divide-white/[0.05]">
-            <InfoRow label="Alamat" value={`${device.host}:${device.port}`} mono />
+            <InfoRow label="Jalur" value={device.online ? 'Kabel USB' : 'Offline'} />
             <InfoRow label="Protokol" value={`DroidBridge API v${info.protocolVersion}`} />
             <InfoRow label="Aplikasi Android" value={`v${info.appVersion}`} />
-            <InfoRow
-              label="Sidik sertifikat"
-              value={<span className="font-mono text-[11px] leading-relaxed">{formatFingerprintFull(device.certFingerprint)}</span>}
-            />
           </div>
         </div>
 
@@ -175,8 +170,8 @@ export function InfoScreen({ device }: { device: PairedDevice }) {
       >
         <div className="px-6 pb-5 pt-2">
           <p className="text-[13px] leading-relaxed text-zinc-400">
-            Kamu perlu melakukan pairing ulang untuk menghubungkan HP ini lagi. Cache galeri lokal
-            akan dihapus, tetapi file backup di folder tujuan tetap aman.
+            Kamu perlu menghubungkan ulang HP ini. Cache galeri lokal akan dihapus, tetapi file backup
+            di folder tujuan tetap aman.
           </p>
           <div className="mt-6 flex justify-end gap-2">
             <Button variant="ghost" disabled={forgetting} onClick={() => setConfirmForget(false)}>

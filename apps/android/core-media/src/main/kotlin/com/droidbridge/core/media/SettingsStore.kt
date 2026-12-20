@@ -38,7 +38,7 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[Keys.DEVICE_NAME] = clean }
     }
 
-    suspend fun isServerEnabled(): Boolean = context.dataStore.data.first()[Keys.SERVER_ENABLED] ?: false
+    suspend fun isServerEnabled(): Boolean = context.dataStore.data.first()[Keys.SERVER_ENABLED] ?: true
 
     suspend fun setServerEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SERVER_ENABLED] = enabled }

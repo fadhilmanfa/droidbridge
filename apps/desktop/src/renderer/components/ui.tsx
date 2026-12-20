@@ -1,7 +1,158 @@
-import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, Clock, Info, Loader2, Smartphone, TriangleAlert, X } from 'lucide-react';
 import { clsx } from '../lib/format';
+
+/** Durasi animasi keluar kartu (selaras dengan .animate-card-out / .presence-collapse). */
+export const EXIT_MS = 220;
+
+export interface PresenceEntry<T> {
+  key: string;
+  item: T;
+  /** Item sedang dalam animasi keluar (sudah tidak ada di data). */
+  leaving: boolean;
+  /** Item baru muncul setelah daftar dipasang (bukan item awal) → jalankan animasi masuk. */
+  entering: boolean;
+}
+
+/**
+ * Menahan item yang dihapus selama animasi keluar, dan menandai item yang baru masuk.
+ * Item yang sudah ada saat komponen dipasang tidak dianimasikan masuk.
+ */
+export function usePresence<T>(items: T[], getKey: (item: T) => string, exitMs = EXIT_MS): PresenceEntry<T>[] {
+  const [, rerender] = useReducer((x: number) => x + 1, 0);
+  const initialKeys = useRef<Set<string> | null>(null);
+  if (initialKeys.current === null) initialKeys.current = new Set(items.map(getKey));
+  const previous = useRef<T[]>(items);
+  const leaving = useRef(new Map<string, { item: T; index: number }>());
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const currentKeys = new Set(items.map(getKey));
+  previous.current.forEach((item, index) => {
+    const key = getKey(item);
+    if (!currentKeys.has(key) && !leaving.current.has(key)) leaving.current.set(key, { item, index });
+  });
+  for (const key of [...leaving.current.keys()]) {
+    if (currentKeys.has(key)) leaving.current.delete(key);
+  }
+
+  useEffect(() => {
+    previous.current = items;
+    for (const [key, timer] of timers.current) {
+      if (!leaving.current.has(key)) {
+        clearTimeout(timer);
+        timers.current.delete(key);
+      }
+    }
+    for (const key of leaving.current.keys()) {
+      if (timers.current.has(key)) continue;
+      timers.current.set(
+        key,
+        setTimeout(() => {
+          timers.current.delete(key);
+          leaving.current.delete(key);
+          rerender();
+        }, exitMs),
+      );
+    }
+  });
+
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const timer of pending.values()) clearTimeout(timer);
+    };
+  }, []);
+
+  const result: PresenceEntry<T>[] = items.map((item) => {
+    const key = getKey(item);
+    return { key, item, leaving: false, entering: !initialKeys.current!.has(key) };
+  });
+  const gone = [...leaving.current.entries()].sort((a, b) => a[1].index - b[1].index);
+  for (const [key, { item, index }] of gone) {
+    result.splice(Math.min(index, result.length), 0, { key, item, leaving: true, entering: false });
+  }
+  return result;
+}
+
+/** Versi satu elemen: tetap terpasang selama animasi keluar setelah `open` menjadi false. */
+export function usePresenceFlag(open: boolean, exitMs = EXIT_MS): { mounted: boolean; leaving: boolean } {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    const timer = setTimeout(() => setMounted(false), exitMs);
+    return () => clearTimeout(timer);
+  }, [open, exitMs]);
+  return { mounted: open || mounted, leaving: !open && mounted };
+}
+
+/** Pembungkus item tumpukan: tinggi membuka/menutup + kartu naik/turun. */
+export function PresenceItem({
+  entry,
+  className,
+  children,
+}: {
+  entry: Pick<PresenceEntry<unknown>, 'leaving' | 'entering'>;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="presence-collapse" data-leaving={entry.leaving} data-enter={entry.entering}>
+      <div>
+        <div className={clsx(className, entry.leaving ? 'animate-card-out' : entry.entering && 'animate-card-in')}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Tinggi maksimum sebuah daftar agar hanya `maxItems` anak pertama yang terlihat; sisanya
+ * di-scroll. Mengembalikan undefined bila jumlah anak belum melewati batas.
+ * Diukur ulang setiap render dan saat ukuran anak berubah (tinggi kartu bisa berbeda-beda).
+ */
+export function useCappedListHeight(ref: RefObject<HTMLElement | null>, maxItems: number): number | undefined {
+  const [height, setHeight] = useState<number | undefined>(undefined);
+
+  const measure = () => {
+    const el = ref.current;
+    if (!el) return;
+    const children = Array.from(el.children) as HTMLElement[];
+    let next: number | undefined;
+    if (children.length > maxItems) {
+      const style = getComputedStyle(el);
+      const gap = parseFloat(style.rowGap) || 0;
+      const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+      const items = children.slice(0, maxItems).reduce((sum, child) => sum + child.offsetHeight, 0);
+      next = Math.ceil(items + gap * (maxItems - 1) + padding);
+    }
+    setHeight((prev) => (prev === next ? prev : next));
+  };
+
+  useLayoutEffect(measure);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => measure());
+    Array.from(el.children).forEach((child) => observer.observe(child));
+    return () => observer.disconnect();
+  });
+
+  return height;
+}
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'outline';
 type ButtonSize = 'sm' | 'md' | 'lg' | 'icon';
@@ -138,17 +289,53 @@ export function Badge({
   );
 }
 
-const dotTone: Record<BadgeTone, string> = {
-  neutral: 'bg-zinc-500',
-  success: 'bg-emerald-400',
-  warning: 'bg-amber-400',
-  danger: 'bg-rose-400',
-  info: 'bg-sky-400',
-  accent: 'bg-indigo-400',
+const statusColor: Record<BadgeTone, string> = {
+  neutral: 'text-zinc-500',
+  success: 'text-emerald-400',
+  warning: 'text-amber-400',
+  danger: 'text-rose-400',
+  info: 'text-sky-400',
+  accent: 'text-indigo-400',
 };
 
-export function StatusDot({ tone = 'neutral', className }: { tone?: BadgeTone; className?: string }) {
-  return <span className={clsx('inline-block h-1.5 w-1.5 shrink-0 rounded-full', dotTone[tone], className)} />;
+/**
+ * Ikon status (pengganti titik warna):
+ * - success: ikon HP bila `device`, selain itu centang
+ * - warning: segitiga peringatan (caution)
+ * - danger: tanda seru dalam lingkaran
+ * - accent: sedang berjalan (spinner), info: info, neutral: menunggu (jam)
+ */
+export function StatusDot({
+  tone = 'neutral',
+  device = false,
+  className,
+}: {
+  tone?: BadgeTone;
+  /** Status koneksi perangkat: status "success" ditampilkan sebagai ikon HP. */
+  device?: boolean;
+  className?: string;
+}) {
+  const Icon =
+    tone === 'success'
+      ? device
+        ? Smartphone
+        : CircleCheck
+      : tone === 'warning'
+        ? TriangleAlert
+        : tone === 'danger'
+          ? CircleAlert
+          : tone === 'accent'
+            ? Loader2
+            : tone === 'info'
+              ? Info
+              : Clock;
+  return (
+    <Icon
+      aria-hidden
+      strokeWidth={2}
+      className={clsx('h-3.5 w-3.5 shrink-0', statusColor[tone], tone === 'accent' && 'animate-spin', className)}
+    />
+  );
 }
 
 export function Spinner({ className }: { className?: string }) {

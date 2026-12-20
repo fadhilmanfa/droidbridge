@@ -38,7 +38,7 @@ import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.bearer
-import io.ktor.server.cio.CIO
+import io.ktor.server.netty.Netty
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.engine.sslConnector
@@ -63,19 +63,16 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileInputStream
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.net.ServerSocket
 
 data class ServerState(
     val running: Boolean = false,
     val port: Int? = null,
-    val ipAddress: String? = null,
     val error: String? = null,
 )
 
 /**
- * Server lokal HTTPS (Ktor CIO) + ADB/port file + mDNS.
+ * Server lokal HTTPS (Ktor Netty) di 127.0.0.1 + port file untuk ADB (khusus USB).
  * Desktop terhubung lewat ADB forward (127.0.0.1) atau Wi-Fi (IP lokal).
  */
 class DroidBridgeServer(
@@ -92,7 +89,6 @@ class DroidBridgeServer(
     val state: StateFlow<ServerState> = _state
 
     private var engine: EmbeddedServer<*, *>? = null
-    private var advertiser: MdnsAdvertiser? = null
     private var portFile: File? = null
     private val streamLimiter = Semaphore(8)
     private val thumbnailLimiter = Semaphore(4)
@@ -103,15 +99,19 @@ class DroidBridgeServer(
             val identity = certificateManager.loadOrCreate()
             val port = ServerSocket(0).use { it.localPort }
             val server = embeddedServer(
-                factory = CIO,
+                factory = Netty,
                 configure = {
+                    // Desktop (Node https) hanya bicara HTTP/1.1 tanpa ALPN; dengan HTTP/2 aktif
+                    // Netty memutus koneksi seperti itu ("socket hang up").
+                    enableHttp2 = false
                     sslConnector(
                         keyStore = identity.keyStore,
                         keyAlias = identity.keyAlias,
                         keyStorePassword = { identity.storePassword },
                         privateKeyPassword = { identity.keyPassword },
                     ) {
-                        host = "0.0.0.0"
+                        // Hanya USB: tidak terjangkau dari Wi-Fi/jaringan, cuma lewat adb forward.
+                        host = "127.0.0.1"
                         this.port = port
                     }
                 },
@@ -126,13 +126,7 @@ class DroidBridgeServer(
             file.writeText(port.toString())
             portFile = file
 
-            val deviceId = settingsStore.getOrCreateDeviceId()
-            val deviceName = settingsStore.getDeviceName()
-            val mdns = MdnsAdvertiser(context)
-            mdns.start(deviceName, port, deviceId, deviceName)
-            advertiser = mdns
-
-            val state = ServerState(running = true, port = port, ipAddress = localIpAddress(), error = null)
+            val state = ServerState(running = true, port = port, error = null)
             _state.value = state
             state
         } catch (t: Throwable) {
@@ -147,11 +141,9 @@ class DroidBridgeServer(
     fun stop() {
         runCatching { engine?.stop(300, 800) }
         engine = null
-        advertiser?.stop()
-        advertiser = null
         runCatching { portFile?.delete() }
         portFile = null
-        _state.value = ServerState(running = false, ipAddress = localIpAddress())
+        _state.value = ServerState(running = false)
     }
 
     // ---------------------------------------------------------------------
@@ -189,14 +181,15 @@ class DroidBridgeServer(
 
                 post("/pair") {
                     val req = runCatching { call.receive<PairRequest>() }.getOrNull()
-                    if (req == null || !Regex("^\\d{6}$").matches(req.code)) {
+                    // Hanya lewat USB (adb forward → loopback); komputer sudah diizinkan via USB debugging.
+                    if (req == null || !isLoopback(call.request.local.remoteAddress)) {
                         call.respond(
-                            HttpStatusCode.BadRequest,
-                            com.droidbridge.core.protocol.apiError("INVALID_REQUEST", "Body pairing tidak valid."),
+                            HttpStatusCode.Forbidden,
+                            com.droidbridge.core.protocol.apiError("USB_ONLY", "Hubungkan HP lewat kabel USB."),
                         )
                         return@post
                     }
-                    when (val outcome = pairingStore.pair(req.code, req.clientId, req.clientName)) {
+                    when (val outcome = pairingStore.pairTrusted(req.clientId, req.clientName)) {
                         is PairOutcome.Success -> call.respond(PairResponse(outcome.token, buildDeviceInfo()))
                         is PairOutcome.Failure -> call.respond(
                             statusOf(outcome.httpStatus),
@@ -294,6 +287,11 @@ class DroidBridgeServer(
 
     private suspend fun ApplicationCall.notFound(message: String) {
         respond(HttpStatusCode.NotFound, com.droidbridge.core.protocol.apiError("NOT_FOUND", message))
+    }
+
+    private fun isLoopback(address: String): Boolean {
+        val clean = address.trim().removePrefix("/").removePrefix("::ffff:")
+        return clean == "::1" || clean == "0:0:0:0:0:0:0:1" || clean.startsWith("127.")
     }
 
     private fun statusOf(code: Int): HttpStatusCode = when (code) {
@@ -404,17 +402,6 @@ class DroidBridgeServer(
             appVersion = appVersion,
             protocolVersion = PROTOCOL_VERSION,
         )
-    }
-
-    private fun localIpAddress(): String? {
-        return runCatching {
-            NetworkInterface.getNetworkInterfaces().toList()
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { it.inetAddresses.toList() }
-                .filterIsInstance<Inet4Address>()
-                .firstOrNull { it.isSiteLocalAddress }
-                ?.hostAddress
-        }.getOrNull()
     }
 
     companion object {

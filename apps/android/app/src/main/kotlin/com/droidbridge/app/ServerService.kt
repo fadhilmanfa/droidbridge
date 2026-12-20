@@ -8,7 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -19,21 +18,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** Foreground service yang menjaga server HTTPS + mDNS + port file tetap hidup saat transfer. */
+/** Foreground service yang menjaga server HTTPS (khusus USB) + port file tetap hidup saat transfer. */
 class ServerService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        wifiLock = wifi?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "droidbridge-server")?.apply {
-            setReferenceCounted(false)
-            runCatching { acquire() }
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -53,7 +46,7 @@ class ServerService : Service() {
             val state = appGraph.server.start()
             if (state.running) {
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NOTIFICATION_ID, buildNotification("Aktif · port ${state.port} · siap untuk USB / Wi-Fi"))
+                nm.notify(NOTIFICATION_ID, buildNotification("Aktif · siap lewat kabel USB"))
             } else {
                 stopForegroundCompat()
                 stopSelf()
@@ -63,8 +56,6 @@ class ServerService : Service() {
     }
 
     override fun onDestroy() {
-        runCatching { wifiLock?.release() }
-        wifiLock = null
         scope.cancel()
         super.onDestroy()
     }

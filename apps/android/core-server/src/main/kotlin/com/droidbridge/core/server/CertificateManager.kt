@@ -20,7 +20,6 @@ import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.SecureRandom
-import java.security.Security
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
@@ -44,15 +43,18 @@ class CertificateManager(private val context: Context, private val deviceIdProvi
     private val certFile = File(dir, "cert.pem")
     private val keyFile = File(dir, "key.pem")
 
-    init {
-        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
-            Security.addProvider(BouncyCastleProvider())
-        }
-    }
+    /**
+     * Pakai instance BouncyCastle bawaan app secara langsung. Android punya provider "BC" sendiri
+     * yang sudah dipangkas (tanpa EC KeyPairGenerator), jadi lookup lewat nama "BC" bisa gagal.
+     */
+    private val bc = BouncyCastleProvider()
 
     suspend fun loadOrCreate(): TlsIdentity {
         dir.mkdirs()
-        val loaded = runCatching { loadExisting() }.getOrNull()
+        val loaded = runCatching { loadExisting() }
+            .onFailure { if (certFile.exists()) android.util.Log.w("CertificateManager", "Sertifikat lama tidak terbaca, membuat baru", it) }
+            .getOrNull()
+        // Sertifikat harus tetap sama antar-restart: desktop mem-pin sidiknya.
         return loaded ?: generateAndSave()
     }
 
@@ -66,7 +68,7 @@ class CertificateManager(private val context: Context, private val deviceIdProvi
 
     private fun generateAndSave(): TlsIdentity {
         val deviceId = kotlinx.coroutines.runBlocking { deviceIdProvider() }
-        val keyGen = KeyPairGenerator.getInstance("EC", BouncyCastleProvider.PROVIDER_NAME)
+        val keyGen = KeyPairGenerator.getInstance("EC", bc)
         keyGen.initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
         val keyPair = keyGen.generateKeyPair()
 
@@ -80,11 +82,11 @@ class CertificateManager(private val context: Context, private val deviceIdProvi
             .addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
             .addExtension(Extension.extendedKeyUsage, false, ExtendedKeyUsage(KeyPurposeId.id_kp_serverAuth))
         val signer = JcaContentSignerBuilder("SHA256withECDSA")
-            .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+            .setProvider(bc)
             .build(keyPair.private)
         val holder = builder.build(signer)
         val cert = JcaX509CertificateConverter()
-            .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+            .setProvider(bc)
             .getCertificate(holder) as X509Certificate
         cert.verify(keyPair.public)
 
@@ -95,14 +97,20 @@ class CertificateManager(private val context: Context, private val deviceIdProvi
         return buildIdentity(keyPair.private, cert, certPem)
     }
 
+    /** Ambil isi base64 di antara baris -----BEGIN/END-----; header tidak boleh ikut di-decode. */
+    private fun pemBody(pem: String): ByteArray =
+        Base64.getMimeDecoder().decode(
+            pem.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("-----") }.joinToString(""),
+        )
+
     private fun parseCert(pem: String): X509Certificate {
-        val der = Base64.getMimeDecoder().decode(pem)
+        val der = pemBody(pem)
         return CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate
     }
 
     private fun parsePrivateKey(pem: String): PrivateKey {
-        val der = Base64.getMimeDecoder().decode(pem)
-        return KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der))
+        val der = pemBody(pem)
+        return KeyFactory.getInstance("EC", bc).generatePrivate(PKCS8EncodedKeySpec(der))
     }
 
     private fun buildIdentity(privateKey: PrivateKey, cert: X509Certificate, certPem: String): TlsIdentity {

@@ -225,6 +225,8 @@ export class AppDatabase {
         ON media_items(device_id, date_modified DESC, id DESC);
       CREATE INDEX IF NOT EXISTS idx_media_device_kind_date
         ON media_items(device_id, kind, date_modified DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_media_device_sort_date
+        ON media_items(device_id, COALESCE(date_taken, date_modified) DESC, id DESC);
 
       CREATE TABLE IF NOT EXISTS backup_manifests (
         device_id TEXT NOT NULL,
@@ -446,6 +448,44 @@ export class AppDatabase {
     });
   }
 
+  /**
+   * Simpan satu halaman hasil sinkronisasi (insert/update) dengan penanda `stamp`,
+   * supaya item langsung bisa ditampilkan sebelum sinkronisasi selesai.
+   */
+  upsertMediaBatch(deviceId: string, items: MediaItem[], stamp: number): void {
+    const upsert = this.db.prepare(
+      `INSERT OR REPLACE INTO media_items
+        (device_id, id, kind, display_name, relative_path, bucket_name, mime_type, size_bytes,
+         date_modified, date_taken, width, height, duration_ms, cached_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.tx(() => {
+      for (const item of items) {
+        upsert.run(
+          deviceId,
+          item.id,
+          item.kind,
+          item.displayName,
+          item.relativePath,
+          item.bucketName,
+          item.mimeType,
+          item.sizeBytes,
+          item.dateModified,
+          item.dateTaken,
+          item.width,
+          item.height,
+          item.durationMs,
+          stamp,
+        );
+      }
+    });
+  }
+
+  /** Hapus item yang tidak ikut tersinkron pada putaran `stamp` (sudah dihapus di HP). */
+  pruneMediaBefore(deviceId: string, stamp: number): void {
+    this.db.prepare('DELETE FROM media_items WHERE device_id = ? AND cached_at < ?').run(deviceId, stamp);
+  }
+
   queryMedia(
     deviceId: string,
     options: { kind?: MediaKind | 'all'; query?: string; offset: number; limit: number },
@@ -475,7 +515,7 @@ export class AppDatabase {
     const rows = this.db
       .prepare(
         `SELECT * FROM media_items WHERE ${whereSql}
-         ORDER BY date_modified DESC, id DESC LIMIT ? OFFSET ?`,
+         ORDER BY COALESCE(date_taken, date_modified) DESC, id DESC LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset) as Record<string, unknown>[];
     return { items: rows.map(rowToMedia), total };
