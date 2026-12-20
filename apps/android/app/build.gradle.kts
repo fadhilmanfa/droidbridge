@@ -39,6 +39,9 @@ android {
             "META-INF/NOTICE*",
             "META-INF/DEPENDENCIES",
             "META-INF/io.netty.versions.properties",
+            "META-INF/license/**",
+            "META-INF/native-image/**",
+            "META-INF/versions/9/previous-compilation-data.bin",
         )
     }
 }

@@ -38,7 +38,7 @@ import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.bearer
-import io.ktor.server.cio.CIO
+import io.ktor.server.netty.Netty
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.engine.sslConnector
@@ -72,7 +72,7 @@ data class ServerState(
 )
 
 /**
- * Server lokal HTTPS (Ktor CIO) + ADB/port file + mDNS.
+ * Server lokal HTTPS (Ktor Netty) di 127.0.0.1 + port file untuk ADB (khusus USB).
  * Desktop terhubung lewat ADB forward (127.0.0.1) atau Wi-Fi (IP lokal).
  */
 class DroidBridgeServer(
@@ -99,8 +99,11 @@ class DroidBridgeServer(
             val identity = certificateManager.loadOrCreate()
             val port = ServerSocket(0).use { it.localPort }
             val server = embeddedServer(
-                factory = CIO,
+                factory = Netty,
                 configure = {
+                    // Desktop (Node https) hanya bicara HTTP/1.1 tanpa ALPN; dengan HTTP/2 aktif
+                    // Netty memutus koneksi seperti itu ("socket hang up").
+                    enableHttp2 = false
                     sslConnector(
                         keyStore = identity.keyStore,
                         keyAlias = identity.keyAlias,

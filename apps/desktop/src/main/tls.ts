@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import https from 'node:https';
-import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
-import type { PeerCertificate, TLSSocket } from 'node:tls';
+import type { ClientRequestArgs, IncomingHttpHeaders, IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+import tls, { type TLSSocket } from 'node:tls';
 import { DroidBridgeError, errorCode, errorMessage } from './errors.js';
 
 export interface DevicePin {
@@ -59,32 +60,73 @@ export function formatFingerprintForDisplay(fingerprint: string): string {
   return normalized.match(/.{1,4}/g)?.join(' ').toUpperCase() ?? normalized.toUpperCase();
 }
 
-function makePinVerifier(pin: DevicePin) {
-  const expected = normalizeFingerprint(pin.fingerprint);
-  return (_hostname: string, cert: PeerCertificate): Error | undefined => {
-    const actual = normalizeFingerprint(cert.fingerprint256 ?? '');
-    if (!actual || actual !== expected) {
-      return new DroidBridgeError(
-        'Sertifikat perangkat berubah. Demi keamanan, koneksi ditolak. Lupakan perangkat lalu pairing ulang.',
-        'CERT_MISMATCH',
-      );
-    }
-    return undefined;
-  };
+/**
+ * Agent HTTPS yang mem-pin sertifikat HP lewat sidik SHA-256-nya.
+ *
+ * Verifikasi rantai bawaan (`ca`) tidak dipakai: BoringSSL di Electron menolak sertifikat
+ * self-signed non-CA sebagai trust anchor ("unable to verify the first certificate"), padahal
+ * sertifikatnya cocok. Sidik dicek tepat setelah handshake, sebelum socket diserahkan ke request,
+ * jadi token tidak pernah terkirim ke server yang sertifikatnya berbeda.
+ */
+class PinnedAgent extends https.Agent {
+  private readonly expected: string;
+
+  constructor(pin: DevicePin, options: https.AgentOptions) {
+    super({ ...options, maxCachedSessions: 0 });
+    this.expected = normalizeFingerprint(pin.fingerprint);
+  }
+
+  override createConnection(
+    options: ClientRequestArgs,
+    oncreate?: (err: Error | null, socket: Duplex) => void,
+  ): Duplex {
+    const socket = tls.connect({
+      ...(options as tls.ConnectionOptions),
+      rejectUnauthorized: false,
+      ca: undefined,
+      session: undefined,
+      checkServerIdentity: () => undefined,
+    });
+    let done = false;
+    const finish = (err: Error | null) => {
+      if (done) return;
+      done = true;
+      oncreate?.(err, socket);
+    };
+    socket.once('secureConnect', () => {
+      const raw = socket.getPeerCertificate(true)?.raw;
+      const actual = raw ? fingerprintOfRawCert(raw) : '';
+      if (actual !== this.expected) {
+        socket.destroy();
+        finish(new DroidBridgeError('Sertifikat HP berubah. Sambungkan ulang HP ini.', 'CERT_MISMATCH'));
+        return;
+      }
+      finish(null);
+    });
+    socket.once('error', (err) => finish(err));
+    // Socket diserahkan lewat `oncreate` setelah sidik terverifikasi.
+    return undefined as unknown as Duplex;
+  }
 }
 
 /** Agent HTTPS keep-alive yang mem-pin sertifikat self-signed perangkat. */
-export function createPinnedAgent(pin: DevicePin): https.Agent {
-  return new https.Agent({
-    keepAlive: true,
+export function createPinnedAgent(pin: DevicePin, keepAlive = true): https.Agent {
+  return new PinnedAgent(pin, {
+    keepAlive,
     keepAliveMsecs: 15_000,
     maxSockets: 16,
     maxFreeSockets: 8,
-    ca: [pin.certPem],
-    rejectUnauthorized: true,
-    checkServerIdentity: makePinVerifier(pin),
   });
 }
+
+const TLS_VERIFY_CODES = new Set([
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'CERT_SIGNATURE_FAILURE',
+  'CERT_UNTRUSTED',
+]);
 
 function wrapNetworkError(err: unknown, signal?: AbortSignal): Error {
   if (err instanceof DroidBridgeError) return err;
@@ -115,18 +157,13 @@ export function httpsRequest(options: HttpsRequestOptions): Promise<RawResponse>
       method: options.method ?? 'GET',
       path: options.path,
       headers,
-      agent: options.agent,
+      // Request yang di-pin wajib lewat PinnedAgent (cek sidik sertifikat).
+      agent: pin ? (options.agent ?? createPinnedAgent(pin, false)) : options.agent,
       timeout: options.timeoutMs ?? 20_000,
       signal: options.signal,
     };
 
-    if (pin) {
-      requestOptions.ca = [pin.certPem];
-      requestOptions.rejectUnauthorized = true;
-      requestOptions.checkServerIdentity = makePinVerifier(pin);
-    } else {
-      requestOptions.rejectUnauthorized = false;
-    }
+    if (!pin) requestOptions.rejectUnauthorized = false;
 
     let settled = false;
     const req = https.request(requestOptions, (res) => {
@@ -162,6 +199,11 @@ export function httpsRequest(options: HttpsRequestOptions): Promise<RawResponse>
     req.on('error', (err) => {
       if (!settled) {
         settled = true;
+        // Sertifikat HP tidak cocok dengan yang di-pin: laporkan sebagai CERT_MISMATCH, bukan pesan mentah Node.
+        if (pin && TLS_VERIFY_CODES.has(errorCode(err) ?? '')) {
+          reject(new DroidBridgeError('Sertifikat HP berubah. Sambungkan ulang HP ini.', 'CERT_MISMATCH'));
+          return;
+        }
         reject(wrapNetworkError(err, options.signal));
       }
     });

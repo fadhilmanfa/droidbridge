@@ -23,7 +23,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.cio)
+    // CIO tidak mendukung HTTPS; Netty dipakai untuk sslConnector.
+    implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)
     implementation(libs.ktor.serialization.kotlinx.json)
     implementation(libs.ktor.server.auth)
