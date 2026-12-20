@@ -388,24 +388,37 @@ export class DeviceManager {
     emit({ deviceId, phase: 'start', loaded: 0 });
     try {
       const client = this.getClient(deviceId);
-      const items = [];
+      // Tiap halaman langsung disimpan ke cache agar UI bisa menampilkan item secara bertahap.
+      // Cap waktu dibuat unik (> cached_at sebelumnya) supaya item lama yang tidak ikut
+      // tersinkron bisa dibersihkan di akhir.
+      const stamp = Date.now();
+      let loaded = 0;
       let cursor: string | undefined;
       let pages = 0;
       for (;;) {
         const page = await client.getMedia({ cursor, limit: 200 });
-        items.push(...page.items);
+        this.db.upsertMediaBatch(deviceId, page.items, stamp);
+        loaded += page.items.length;
         pages += 1;
-        emit({ deviceId, phase: 'page', loaded: items.length });
+        emit({ deviceId, phase: 'page', loaded });
         if (!page.nextCursor) break;
+        // Pengaman: cursor yang tidak maju berarti HP mengulang halaman yang sama
+        // (bug paginasi di aplikasi Android versi lama) — hentikan alih-alih berputar ribuan kali.
+        if (page.nextCursor === cursor) {
+          throw new DroidBridgeError(
+            'Aplikasi DroidBridge di HP mengirim halaman media yang sama berulang. Perbarui aplikasi Android lalu coba lagi.',
+            'MEDIA_CURSOR_STUCK',
+          );
+        }
         cursor = page.nextCursor;
         if (pages > 2000) throw new DroidBridgeError('Terlalu banyak halaman media.', 'TOO_MANY_PAGES');
       }
-      this.db.replaceMedia(deviceId, items);
+      this.db.pruneMediaBefore(deviceId, stamp);
       this.setOnline(deviceId);
-      emit({ deviceId, phase: 'done', loaded: items.length });
-      return { total: items.length };
+      emit({ deviceId, phase: 'done', loaded });
+      return { total: loaded };
     } catch (err) {
-      if (shouldMarkOffline(err)) this.markOffline(deviceId);
+      this.handleFailure(deviceId, err);
       emit({ deviceId, phase: 'error', loaded: 0, message: errorMessage(err) });
       throw err;
     }

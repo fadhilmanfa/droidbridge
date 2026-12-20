@@ -185,7 +185,9 @@ class MediaRepository(private val context: Context) {
                     height = height,
                     durationMs = duration,
                 )
-                lastKey = CursorKey(dateModifiedMs, id)
+                // Cursor harus memakai satuan kolom DATE_MODIFIED (detik), bukan milidetik;
+                // kalau tidak, halaman berikutnya selalu mengulang halaman pertama.
+                lastKey = CursorKey(dateModifiedSeconds, id)
             }
         }
 
