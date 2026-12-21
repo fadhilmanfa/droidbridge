@@ -23,6 +23,8 @@ export interface BackgroundTask {
   label: string;
   detail?: string;
 }
+  /** Bila ada, kartu proses menampilkan tombol silang untuk membatalkan. */
+  onCancel?: () => void;
 
 interface AppState {
   devices: PairedDevice[];

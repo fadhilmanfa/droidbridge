@@ -107,7 +107,17 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
       setEntriesLoading(true);
       setEntriesError(null);
       setSelected(new Set());
-      beginTask({ id: 'files-entries', label: 'Memuat isi folder' });
+      beginTask({
+        id: 'files-entries',
+        label: 'Memuat isi folder',
+        onCancel: () => {
+          // Hasil pembacaan yang masih berjalan diabaikan.
+          if (requestSeq.current !== seq) return;
+          requestSeq.current += 1;
+          setEntriesLoading(false);
+          if (!cached) setEntriesError('Pembacaan dibatalkan.');
+        },
+      });
       try {
         const res = await api.fs.entries(device.id, rootId, parentId);
         if (requestSeq.current !== seq) return;
