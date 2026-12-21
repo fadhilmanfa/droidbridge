@@ -13,6 +13,7 @@ import { BackupScreen } from './screens/BackupScreen';
 import { FilesScreen } from './screens/FilesScreen';
 import { GalleryScreen } from './screens/GalleryScreen';
 import { InfoScreen } from './screens/InfoScreen';
+import { MtpScreen } from './screens/MtpScreen';
 
 const STEPS = [
   { title: 'Buka aplikasi DroidBridge di HP', desc: 'Tersedia untuk Android 8.0 ke atas.' },
@@ -97,6 +98,8 @@ export default function App() {
   const init = useAppStore((state) => state.init);
   const setDiscovered = useAppStore((state) => state.setDiscovered);
   const setUsbStatus = useAppStore((state) => state.setUsbStatus);
+  const setMtpDevices = useAppStore((state) => state.setMtpDevices);
+  const mtpDevice = useAppStore((state) => state.mtpDevices[0] ?? null);
   const upsertDevice = useAppStore((state) => state.upsertDevice);
   const setSyncProgress = useAppStore((state) => state.setSyncProgress);
   const upsertTransfer = useAppStore((state) => state.upsertTransfer);
@@ -109,6 +112,7 @@ export default function App() {
     const unsubs = [
       api.onDevicesDiscovered((devices) => setDiscovered(devices)),
       api.onUsbStatus((statuses) => setUsbStatus(statuses)),
+      api.onMtpDevices((devices) => setMtpDevices(devices)),
       api.onDeviceStatus((status) => upsertDevice(status)),
       api.onMediaSyncProgress((progress) => {
         setSyncProgress(progress);
@@ -116,7 +120,7 @@ export default function App() {
       api.onTransferProgress((progress) => upsertTransfer(progress)),
     ];
     return () => unsubs.forEach((unsub) => unsub());
-  }, [setDiscovered, setUsbStatus, upsertDevice, setSyncProgress, upsertTransfer]);
+  }, [setDiscovered, setUsbStatus, setMtpDevices, upsertDevice, setSyncProgress, upsertTransfer]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#0e0e10] text-zinc-100">
@@ -128,6 +132,9 @@ export default function App() {
             <div className="flex flex-1 items-center justify-center">
               <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
             </div>
+          ) : (!device || !device.online) && mtpDevice ? (
+            // USB debugging belum aktif, tapi HP terbaca lewat mode Transfer file: mode dasar (MTP).
+            <MtpScreen key={mtpDevice.id} device={mtpDevice} />
           ) : !device || !device.online ? (
             // Tidak ada HP yang terhubung: kembali ke layar awal, jangan tetap di HP sebelumnya.
             <Welcome />

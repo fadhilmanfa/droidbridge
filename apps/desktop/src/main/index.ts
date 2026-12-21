@@ -9,6 +9,7 @@ import { DeviceManager } from './deviceManager.js';
 import { EventBus } from './events.js';
 import { forwardEvents, registerIpc, sendToWindows } from './ipc.js';
 import { MediaCache } from './mediaCache.js';
+import { MtpManager, mtpHelperCandidates } from './mtpManager.js';
 import { createElectronCodec } from './secrets.js';
 import { TransferManager } from './transferManager.js';
 import { UsbTransportManager } from './usbManager.js';
@@ -30,6 +31,7 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null;
 let db: AppDatabase | null = null;
 let devices: DeviceManager | null = null;
+let mtp: MtpManager | null = null;
 let cleanedUp = false;
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -124,6 +126,12 @@ async function bootstrap(): Promise<void> {
   });
   const transfers = new TransferManager({ db, devices, events });
   const mediaCache = new MediaCache(db, devices);
+  mtp = new MtpManager({
+    helperCandidates: mtpHelperCandidates({ resourcesPath: process.resourcesPath, appRoot: app.getAppPath() }),
+    events,
+    thumbDir: join(devices.thumbDir, 'mtp'),
+    previewDir: join(devices.previewDir, 'mtp'),
+  });
 
   protocol.handle('app-media', mediaCache.handleRequest);
 
@@ -135,10 +143,11 @@ async function bootstrap(): Promise<void> {
     devices,
     transfers,
     getUsbStatuses: () => usb.getStatuses(),
+    mtp,
   });
   registerWindowControls(ipcMain);
   ipcMain.on('app:meta', (event) => {
-    event.returnValue = { platform: process.platform, version: app.getVersion() };
+    event.returnValue = { platform: process.platform, version: app.getVersion(), mtpSupported: mtp?.supported ?? false };
   });
 
   forwardEvents(events, (channel, payload) => {
@@ -148,6 +157,7 @@ async function bootstrap(): Promise<void> {
   Menu.setApplicationMenu(null);
   mainWindow = createWindow();
   devices.initialize();
+  mtp.start();
   void initAutoUpdater();
 }
 
@@ -156,6 +166,7 @@ function cleanup(): void {
   cleanedUp = true;
   try {
     devices?.shutdown();
+    mtp?.stop();
   } catch {
     // abaikan
   }

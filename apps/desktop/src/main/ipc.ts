@@ -1,5 +1,6 @@
 import type { BrowserWindow, Dialog, IpcMain, Shell } from 'electron';
 import { z } from 'zod';
+import type { MtpManager } from './mtpManager.js';
 import { IPC_EVENTS, IPC_INVOKE, type AppSettings, type UsbDeviceStatus } from '@droidbridge/protocol';
 import type { AppDatabase } from './db.js';
 import type { DeviceManager } from './deviceManager.js';
@@ -15,6 +16,7 @@ export interface IpcDependencies {
   devices: DeviceManager;
   transfers: TransferManager;
   getUsbStatuses: () => UsbDeviceStatus[];
+  mtp: MtpManager;
 }
 
 const deviceIdObject = z.object({ deviceId: z.string().min(1) });
@@ -136,6 +138,7 @@ export function registerIpc(deps: IpcDependencies): void {
   handle(IPC_INVOKE.transfersImport, importSchema, (input) => transfers.importItems(input));
   handle(IPC_INVOKE.transfersCancel, cancelSchema, (input) => {
     transfers.cancelJob(input.jobId);
+    deps.mtp.cancel(input.jobId);
     return { ok: true };
   });
   handle(IPC_INVOKE.transfersListActive, null, () => transfers.listActive());
@@ -166,6 +169,44 @@ export function registerIpc(deps: IpcDependencies): void {
     return result.filePaths[0] ?? null;
   });
 
+  const mtpEntrySchema = z.object({
+    id: z.string().min(1),
+    name: z.string(),
+    isFolder: z.boolean(),
+    size: z.number().nullable(),
+    modified: z.number().nullable(),
+    created: z.number().nullable(),
+  });
+  handle(IPC_INVOKE.mtpDevices, null, () => deps.mtp.getDevices());
+  handle(IPC_INVOKE.mtpList, z.object({ id: z.string().min(1) }), (input) => deps.mtp.list(input.id));
+  handle(
+    IPC_INVOKE.mtpImport,
+    z.object({
+      deviceId: z.string().min(1),
+      deviceName: z.string(),
+      items: z.array(mtpEntrySchema).min(1).max(10_000),
+      destination: z.string().min(1),
+    }),
+    (input) => deps.mtp.startImport(input),
+  );
+  handle(
+    IPC_INVOKE.mtpThumbnail,
+    z.object({ id: z.string().min(1), modified: z.number().nullable() }),
+    (input) => deps.mtp.thumbnail(input.id, input.modified),
+  );
+  handle(IPC_INVOKE.mtpCancelThumbnails, null, () => {
+    deps.mtp.cancelThumbnails();
+  });
+  handle(
+    IPC_INVOKE.mtpPreview,
+    z.object({ id: z.string().min(1), name: z.string().min(1), size: z.number().nullable() }),
+    (input) => deps.mtp.preview(input.id, input.name, input.size),
+  );
+  handle(IPC_INVOKE.mtpCancel, z.object({ jobId: z.string().min(1) }), (input) => {
+    deps.mtp.cancel(input.jobId);
+    return { ok: true };
+  });
+
   handle(IPC_INVOKE.shellOpenPath, openPathSchema, async (input) => {
     const err = await shell.openPath(input.path);
     if (err) throw new Error(err);
@@ -180,6 +221,7 @@ export function forwardEvents(events: EventBus, send: (channel: string, payload:
     events.on('deviceStatus', (payload) => send(IPC_EVENTS.deviceStatus, payload)),
     events.on('mediaSyncProgress', (payload) => send(IPC_EVENTS.mediaSyncProgress, payload)),
     events.on('transferProgress', (payload) => send(IPC_EVENTS.transferProgress, payload)),
+    events.on('mtpDevices', (payload) => send(IPC_EVENTS.mtpDevices, payload)),
   ];
   return () => unsubscribers.forEach((unsub) => unsub());
 }

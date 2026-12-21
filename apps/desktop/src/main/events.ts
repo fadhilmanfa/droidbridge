@@ -1,6 +1,7 @@
 import type {
   DiscoveredDevice,
   MediaSyncProgress,
+  MtpDevice,
   PairedDevice,
   TransferProgress,
   UsbDeviceStatus,
@@ -12,6 +13,7 @@ export interface AppEvents {
   deviceStatus: PairedDevice;
   mediaSyncProgress: MediaSyncProgress;
   transferProgress: TransferProgress;
+  mtpDevices: MtpDevice[];
 }
 
 type Listener<T> = (payload: T) => void;

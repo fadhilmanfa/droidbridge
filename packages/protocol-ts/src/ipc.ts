@@ -158,6 +158,32 @@ export interface AppSettings {
   concurrency: number;
 }
 
+/** HP yang terbaca lewat mode "Transfer file" (MTP), tanpa USB debugging. Khusus Windows. */
+export interface MtpDevice {
+  /** Parsing name Shell Windows untuk perangkat ini. */
+  id: string;
+  name: string;
+}
+
+export interface MtpEntry {
+  id: string;
+  name: string;
+  isFolder: boolean;
+  /** Ukuran dalam byte; null bila tidak diketahui (folder atau HP tidak melaporkannya). */
+  size: number | null;
+  /** Waktu diubah (epoch ms); null bila tidak diketahui. */
+  modified: number | null;
+  /** Waktu dibuat (epoch ms); null bila tidak diketahui. */
+  created: number | null;
+}
+
+export interface MtpImportInput {
+  deviceId: string;
+  deviceName: string;
+  items: MtpEntry[];
+  destination: string;
+}
+
 export interface DesktopApi {
   platform: string;
   version: string;
@@ -210,6 +236,21 @@ export interface DesktopApi {
     isMaximized(): Promise<boolean>;
   };
   onWindowMaximized(cb: (maximized: boolean) => void): () => void;
+  /** Mode dasar lewat MTP (tanpa USB debugging). `supported` false di luar Windows. */
+  mtp: {
+    supported: boolean;
+    devices(): Promise<MtpDevice[]>;
+    list(id: string): Promise<MtpEntry[]>;
+    import(input: MtpImportInput): Promise<{ jobId: string }>;
+    /** Thumbnail (data URL JPEG) dari Windows; null bila file tidak punya thumbnail. */
+    thumbnail(id: string, modified: number | null): Promise<string | null>;
+    /** Batalkan thumbnail yang masih mengantre (mis. saat pindah folder). */
+    cancelThumbnails(): Promise<void>;
+    /** Salin file ke cache sementara agar bisa ditampilkan penuh (gambar/video). */
+    preview(id: string, name: string, size: number | null): Promise<PreviewResult>;
+    cancel(jobId: string): Promise<void>;
+  };
+  onMtpDevices(cb: (devices: MtpDevice[]) => void): () => void;
   onDevicesDiscovered(cb: (devices: DiscoveredDevice[]) => void): () => void;
   onUsbStatus(cb: (statuses: UsbDeviceStatus[]) => void): () => void;
   onDeviceStatus(cb: (device: PairedDevice) => void): () => void;
@@ -243,10 +284,18 @@ export const IPC_INVOKE = {
   windowToggleMaximize: 'window:toggleMaximize',
   windowClose: 'window:close',
   windowIsMaximized: 'window:isMaximized',
+  mtpDevices: 'mtp:devices',
+  mtpList: 'mtp:list',
+  mtpImport: 'mtp:import',
+  mtpCancel: 'mtp:cancel',
+  mtpThumbnail: 'mtp:thumbnail',
+  mtpCancelThumbnails: 'mtp:cancelThumbnails',
+  mtpPreview: 'mtp:preview',
 } as const;
 
 export const IPC_EVENTS = {
   windowMaximized: 'event:windowMaximized',
+  mtpDevices: 'event:mtpDevices',
   devicesDiscovered: 'event:devicesDiscovered',
   usbStatus: 'event:usbStatus',
   deviceStatus: 'event:deviceStatus',

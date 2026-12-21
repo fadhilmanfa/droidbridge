@@ -9,12 +9,13 @@
     "build:protocol": "pnpm --filter @droidbridge/protocol build",
     "build:main": "node scripts/build-main.mjs",
     "build:renderer": "vite build",
-    "build": "pnpm build:protocol && pnpm build:main && pnpm build:renderer",
+    "build": "pnpm build:protocol && pnpm build:mtp && pnpm build:main && pnpm build:renderer",
     "typecheck": "pnpm build:protocol && tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
-    "dev": "pnpm build:protocol && pnpm build:main && concurrently -k -n vite,electron -c cyan,magenta \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
+    "dev": "pnpm build:protocol && pnpm build:mtp && pnpm build:main && concurrently -k -n vite,electron -c cyan,magenta \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
     "start": "electron .",
     "test": "pnpm build:protocol && vitest run",
-    "dist": "pnpm build && electron-builder"
+    "dist": "pnpm build && electron-builder",
+    "build:mtp": "node scripts/build-mtp-helper.mjs"
   },
   "dependencies": {
     "@animateicons/react": "^0.13.1",

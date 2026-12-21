@@ -40,5 +40,8 @@ Thumbs.db
 # Bundled platform-tools (diunduh via pnpm adb:fetch)
 apps/desktop/resources/platform-tools/
 
+# Program bantu MTP hasil kompilasi (pnpm --filter @droidbridge/desktop build:mtp)
+apps/desktop/resources/mtp-helper/
+
 # Catatan lokal Claude Code
 CLAUDE.md
