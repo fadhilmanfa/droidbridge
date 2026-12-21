@@ -1,6 +1,7 @@
 import https from 'node:https';
 import {
   API_PREFIX,
+  DeleteResultSchema,
   DeviceInfoSchema,
   ErrorResponseSchema,
   FsEntriesResponseSchema,
@@ -8,6 +9,7 @@ import {
   MediaPageSchema,
   PairResponseSchema,
   PROTOCOL_VERSION,
+  type DeleteResult,
   type DeviceInfo,
   type FsEntriesResponse,
   type FsRootsResponse,
@@ -185,6 +187,14 @@ export class ApiClient {
     const query = new URLSearchParams({ rootId });
     if (parentId) query.set('parentId', parentId);
     return this.requestJson('GET', `/fs/entries?${query.toString()}`, FsEntriesResponseSchema);
+  }
+
+  deleteMedia(ids: string[]): Promise<DeleteResult> {
+    return this.requestJson('POST', '/media/delete', DeleteResultSchema, { ids });
+  }
+
+  deleteFsEntries(rootId: string, docIds: string[]): Promise<DeleteResult> {
+    return this.requestJson('POST', '/fs/delete', DeleteResultSchema, { rootId, docIds });
   }
 
   static async pair(options: PairOptions): Promise<PairResult> {

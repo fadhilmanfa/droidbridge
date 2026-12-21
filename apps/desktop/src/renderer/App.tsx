@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
-import { Cable, Loader2, Waypoints } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import usbConnectionImage from './assets/usb-connection.png';
 import { api } from './lib/api';
 import { useAppStore, useCurrentDevice } from './store';
-import { StatusDot } from './components/ui';
+import { Button, Modal } from './components/ui';
 import { UsbConnectDialog } from './components/UsbConnectDialog';
 import { Sidebar } from './components/Sidebar';
 import { Toasts } from './components/Toasts';
@@ -14,78 +15,52 @@ import { FilesScreen } from './screens/FilesScreen';
 import { GalleryScreen } from './screens/GalleryScreen';
 import { InfoScreen } from './screens/InfoScreen';
 import { MtpScreen } from './screens/MtpScreen';
+import { MtpGalleryScreen } from './screens/MtpGalleryScreen';
+import { MtpInfoScreen } from './screens/MtpInfoScreen';
 
-const STEPS = [
-  { title: 'Buka aplikasi DroidBridge di HP', desc: 'Tersedia untuk Android 8.0 ke atas.' },
-  {
-    title: 'Colok HP ke komputer dengan kabel data USB',
-    desc: 'Aktifkan USB debugging di HP, lalu setujui "Izinkan USB debugging".',
-  },
-  { title: 'Klik OK saat HP terdeteksi', desc: 'HP langsung muncul di daftar perangkat.' },
+const TROUBLESHOOT_TIPS = [
+  'Pastikan aplikasi DroidBridge sudah dibuka di HP (Android 8.0 ke atas).',
+  'Gunakan kabel data USB, bukan kabel yang hanya untuk mengisi daya.',
+  'Setujui "Izinkan USB debugging" yang muncul di layar HP.',
+  'Coba colok ulang kabel atau pindahkan ke port USB lain.',
 ];
 
-function usbStatusLabel(state: string): { text: string; tone: 'success' | 'warning' | 'danger' } {
-  switch (state) {
-    case 'device':
-      return { text: 'Terdeteksi', tone: 'success' };
-    case 'unauthorized':
-      return { text: 'Setujui "Izinkan USB debugging" di HP', tone: 'warning' };
-    case 'waiting_app':
-      return { text: 'Buka aplikasi DroidBridge di HP', tone: 'warning' };
-    case 'offline':
-      return { text: 'Offline — colok ulang kabel', tone: 'danger' };
-    default:
-      return { text: 'Bermasalah', tone: 'danger' };
-  }
-}
-
 function Welcome() {
-  const usbStatuses = useAppStore((state) => state.usbStatuses);
+  const [helpOpen, setHelpOpen] = useState(false);
   return (
-    <div className="flex h-full items-center justify-center p-8">
-      <div className="w-full max-w-md">
-        <Waypoints className="h-6 w-6 text-indigo-400" strokeWidth={2.2} />
-        <h1 className="mt-5 text-2xl font-semibold tracking-tight text-zinc-50">
-          Transfer Android ke komputer.
-        </h1>
-        <p className="mt-2 text-sm leading-relaxed text-zinc-500">
-          Galeri, file, dan backup media lewat kabel USB — langsung, tanpa cloud.
-        </p>
-
-        <ol className="mt-8 space-y-4">
-          {STEPS.map((step, index) => (
-            <li key={step.title} className="flex gap-3.5">
-              <span className="mt-px w-4 shrink-0 text-sm tabular-nums text-zinc-600">{index + 1}</span>
-              <div className="min-w-0">
-                <p className="text-sm text-zinc-200">{step.title}</p>
-                <p className="mt-0.5 text-xs text-zinc-500">{step.desc}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-
-        <div className="mt-9 rounded-lg bg-white/[0.03] px-4 py-3">
-          {usbStatuses.length === 0 ? (
-            <p className="flex items-center gap-2 text-xs text-zinc-500">
-              <Cable className="h-3.5 w-3.5 shrink-0" />
-              Menunggu HP dicolok lewat USB...
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {usbStatuses.map((status) => {
-                const label = usbStatusLabel(status.state);
-                return (
-                  <li key={status.serial} className="flex items-center gap-2 text-xs">
-                    <StatusDot tone={label.tone} device />
-                    <span className="truncate text-zinc-200">{status.name ?? status.model ?? status.serial}</span>
-                    <span className="ml-auto shrink-0 text-zinc-500">{label.text}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
+    <div className="flex h-full flex-col items-center justify-center p-8 text-center">
+      <img src={usbConnectionImage} alt="Ponsel dan laptop terhubung dengan kabel USB" className="mb-8 w-72 max-w-full" />
+      <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Menunggu Koneksi USB</h1>
+      <p className="mt-2 text-sm text-zinc-500">Sambungkan HP Android Anda dengan kabel data USB</p>
+      <div className="mt-8 flex items-center gap-2 text-xs text-zinc-500">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        Mencari sambungan
       </div>
+      <button
+        type="button"
+        onClick={() => setHelpOpen(true)}
+        className="mt-6 text-xs text-indigo-400 hover:text-indigo-300"
+      >
+        HP tidak terdeteksi?
+      </button>
+
+      <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title="HP tidak terdeteksi?" maxWidth="max-w-md">
+        <div className="px-6 pb-6 pt-2">
+          <ol className="space-y-3 text-left">
+            {TROUBLESHOOT_TIPS.map((tip, index) => (
+              <li key={tip} className="flex gap-3 text-sm text-zinc-300">
+                <span className="w-4 shrink-0 tabular-nums text-zinc-600">{index + 1}</span>
+                <span>{tip}</span>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-6 flex justify-end">
+            <Button variant="primary" onClick={() => setHelpOpen(false)}>
+              Mengerti
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -134,7 +109,15 @@ export default function App() {
             </div>
           ) : (!device || !device.online) && mtpDevice ? (
             // USB debugging belum aktif, tapi HP terbaca lewat mode Transfer file: mode dasar (MTP).
-            <MtpScreen key={mtpDevice.id} device={mtpDevice} />
+            activeTab === 'files' ? (
+              <MtpScreen key={`mtp-files-${mtpDevice.id}`} device={mtpDevice} />
+            ) : activeTab === 'backup' ? (
+              <BackupScreen key={`mtp-backup-${mtpDevice.id}`} device={{ ...mtpDevice, online: true }} mtp />
+            ) : activeTab === 'info' ? (
+              <MtpInfoScreen key={`mtp-info-${mtpDevice.id}`} device={mtpDevice} />
+            ) : (
+              <MtpGalleryScreen key={`mtp-gallery-${mtpDevice.id}`} device={mtpDevice} />
+            )
           ) : !device || !device.online ? (
             // Tidak ada HP yang terhubung: kembali ke layar awal, jangan tetap di HP sebelumnya.
             <Welcome />

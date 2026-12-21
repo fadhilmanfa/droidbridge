@@ -53,6 +53,17 @@ const fsEntriesSchema = z.object({
   parentId: z.string().optional(),
 });
 
+const mediaDeleteSchema = z.object({
+  deviceId: z.string().min(1),
+  mediaIds: z.array(z.string().min(1)).min(1).max(10_000),
+});
+
+const fsDeleteSchema = z.object({
+  deviceId: z.string().min(1),
+  rootId: z.string().min(1),
+  docIds: z.array(z.string().min(1)).min(1).max(10_000),
+});
+
 const importSchema = z
   .object({
     deviceId: z.string().min(1),
@@ -130,9 +141,15 @@ export function registerIpc(deps: IpcDependencies): void {
   handle(IPC_INVOKE.mediaPreparePreview, previewSchema, (input) =>
     devices.preparePreview(input.deviceId, input.mediaId),
   );
+  handle(IPC_INVOKE.mediaDelete, mediaDeleteSchema, (input) =>
+    devices.deleteMedia(input.deviceId, input.mediaIds),
+  );
   handle(IPC_INVOKE.fsRoots, deviceIdObject, (input) => devices.getFsRoots(input.deviceId));
   handle(IPC_INVOKE.fsEntries, fsEntriesSchema, (input) =>
     devices.getFsEntries(input.deviceId, input.rootId, input.parentId),
+  );
+  handle(IPC_INVOKE.fsDelete, fsDeleteSchema, (input) =>
+    devices.deleteFsEntries(input.deviceId, input.rootId, input.docIds),
   );
 
   handle(IPC_INVOKE.transfersImport, importSchema, (input) => transfers.importItems(input));
@@ -153,6 +170,7 @@ export function registerIpc(deps: IpcDependencies): void {
   );
   handle(IPC_INVOKE.backupCancel, cancelSchema, (input) => {
     transfers.cancelJob(input.jobId);
+    deps.mtp.cancel(input.jobId);
     return { ok: true };
   });
   handle(IPC_INVOKE.backupHistory, historySchema, (input) => transfers.history(input?.deviceId));
@@ -202,10 +220,35 @@ export function registerIpc(deps: IpcDependencies): void {
     z.object({ id: z.string().min(1), name: z.string().min(1), size: z.number().nullable() }),
     (input) => deps.mtp.preview(input.id, input.name, input.size),
   );
+  handle(
+    IPC_INVOKE.mtpScanMedia,
+    z.object({ scanId: z.string().min(1).max(64), deviceId: z.string().min(1) }),
+    (input) => deps.mtp.scanMedia(input.scanId, input.deviceId),
+  );
+  handle(IPC_INVOKE.mtpInfo, z.object({ deviceId: z.string().min(1) }), (input) => deps.mtp.info(input.deviceId));
+  handle(
+    IPC_INVOKE.mtpStartBackup,
+    z.object({
+      deviceId: z.string().min(1),
+      deviceName: z.string().min(1).max(200),
+      destination: z.string().min(1),
+      presets: z.array(z.string().min(1).max(40)).min(1).max(20),
+    }),
+    (input) => deps.mtp.startBackup(input),
+  );
+  handle(IPC_INVOKE.mtpCancelScan, z.object({ scanId: z.string().min(1).max(64) }), (input) => {
+    deps.mtp.cancelScan(input.scanId);
+    return { ok: true };
+  });
   handle(IPC_INVOKE.mtpCancel, z.object({ jobId: z.string().min(1) }), (input) => {
     deps.mtp.cancel(input.jobId);
     return { ok: true };
   });
+  handle(
+    IPC_INVOKE.mtpDelete,
+    z.object({ ids: z.array(z.string().min(1)).min(1).max(10_000) }),
+    (input) => deps.mtp.deleteItems(input.ids),
+  );
 
   handle(IPC_INVOKE.shellOpenPath, openPathSchema, async (input) => {
     const err = await shell.openPath(input.path);
@@ -222,6 +265,7 @@ export function forwardEvents(events: EventBus, send: (channel: string, payload:
     events.on('mediaSyncProgress', (payload) => send(IPC_EVENTS.mediaSyncProgress, payload)),
     events.on('transferProgress', (payload) => send(IPC_EVENTS.transferProgress, payload)),
     events.on('mtpDevices', (payload) => send(IPC_EVENTS.mtpDevices, payload)),
+    events.on('mtpMediaScan', (payload) => send(IPC_EVENTS.mtpMediaScan, payload)),
   ];
   return () => unsubscribers.forEach((unsub) => unsub());
 }

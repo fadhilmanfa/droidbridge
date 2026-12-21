@@ -115,3 +115,26 @@ data class FsEntry(
 data class FsEntriesResponse(
     val entries: List<FsEntry>
 )
+
+@Serializable
+data class DeleteFailure(
+    val id: String,
+    val message: String
+)
+
+@Serializable
+data class DeleteResult(
+    val deleted: List<String>,
+    val failed: List<DeleteFailure>
+)
+
+@Serializable
+data class MediaDeleteRequest(
+    val ids: List<String>
+)
+
+@Serializable
+data class FsDeleteRequest(
+    val rootId: String,
+    val docIds: List<String>
+)

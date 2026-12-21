@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Base64
+import com.droidbridge.core.protocol.DeleteFailure
+import com.droidbridge.core.protocol.DeleteResult
 import com.droidbridge.core.protocol.FsEntry
 import com.droidbridge.core.protocol.FsRoot
 import com.droidbridge.core.protocol.FsRootKind
@@ -274,6 +276,53 @@ class MediaRepository(private val context: Context) {
     fun openPfd(item: MediaItem): ParcelFileDescriptor? = runCatching {
         resolver.openFileDescriptor(uriFor(item), "r")
     }.getOrNull()
+
+    /** Hapus media dari MediaStore. Item yang gagal (mis. butuh izin sistem) dilaporkan per item. */
+    fun deleteMedia(ids: List<String>): DeleteResult {
+        val deleted = mutableListOf<String>()
+        val failed = mutableListOf<DeleteFailure>()
+        for (id in ids) {
+            val item = findById(id)
+            if (item == null) {
+                failed += DeleteFailure(id, "Media tidak ditemukan di HP.")
+                continue
+            }
+            try {
+                val rows = resolver.delete(uriFor(item), null, null)
+                if (rows > 0) {
+                    deleted += id
+                } else {
+                    failed += DeleteFailure(id, "File tidak ditemukan di penyimpanan.")
+                }
+            } catch (_: SecurityException) {
+                failed += DeleteFailure(
+                    id,
+                    "Android menolak penghapusan. Aktifkan izin \"Akses semua file\" untuk DroidBridge di HP.",
+                )
+            } catch (e: Exception) {
+                failed += DeleteFailure(id, e.message ?: "Gagal menghapus media.")
+            }
+        }
+        return DeleteResult(deleted, failed)
+    }
+
+    /** Hapus file dari root media virtual (docId "mf:<mediaId>"). */
+    fun deleteVirtualEntries(rootId: String, docIds: List<String>): DeleteResult? {
+        if (virtualRootPrefix(rootId) == null) return null
+        val deleted = mutableListOf<String>()
+        val failed = mutableListOf<DeleteFailure>()
+        for (docId in docIds) {
+            val mediaId = mediaIdFromVirtualDocId(docId)
+            if (mediaId == null) {
+                failed += DeleteFailure(docId, "Hapus folder belum didukung dari layar File.")
+                continue
+            }
+            val outcome = deleteMedia(listOf(mediaId))
+            if (outcome.failed.isEmpty()) deleted += docId
+            else failed += DeleteFailure(docId, outcome.failed.first().message)
+        }
+        return DeleteResult(deleted, failed)
+    }
 
     // ---------------------------------------------------------------------
     // Virtual media folder tree untuk /fs/root & /fs/entries

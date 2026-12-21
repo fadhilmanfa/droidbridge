@@ -8,6 +8,8 @@ import android.provider.DocumentsContract
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.droidbridge.core.protocol.DeleteFailure
+import com.droidbridge.core.protocol.DeleteResult
 import com.droidbridge.core.protocol.FsEntry
 import com.droidbridge.core.protocol.FsRoot
 import com.droidbridge.core.protocol.FsRootKind
@@ -160,5 +162,32 @@ class SafRepository(private val context: Context) {
     fun openPfd(record: SafRootRecord, docId: String): ParcelFileDescriptor? {
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri(record), docId)
         return runCatching { context.contentResolver.openFileDescriptor(docUri, "r") }.getOrNull()
+    }
+
+    /** Hapus file/folder di dalam folder SAF. Dilaporkan per item. */
+    fun deleteEntries(record: SafRootRecord, docIds: List<String>): DeleteResult {
+        val deleted = mutableListOf<String>()
+        val failed = mutableListOf<DeleteFailure>()
+        val baseUri = treeUri(record)
+        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(baseUri) }.getOrNull()
+        for (docId in docIds) {
+            if (docId == treeDocId) {
+                failed += DeleteFailure(docId, "Folder utama tidak bisa dihapus.")
+                continue
+            }
+            try {
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(baseUri, docId)
+                if (DocumentsContract.deleteDocument(context.contentResolver, docUri)) {
+                    deleted += docId
+                } else {
+                    failed += DeleteFailure(docId, "File tidak bisa dihapus.")
+                }
+            } catch (_: SecurityException) {
+                failed += DeleteFailure(docId, "Folder SAF ini tidak memberi izin hapus (hanya-baca).")
+            } catch (e: Exception) {
+                failed += DeleteFailure(docId, e.message ?: "Gagal menghapus file.")
+            }
+        }
+        return DeleteResult(deleted, failed)
     }
 }

@@ -131,6 +131,7 @@ async function bootstrap(): Promise<void> {
     events,
     thumbDir: join(devices.thumbDir, 'mtp'),
     previewDir: join(devices.previewDir, 'mtp'),
+    db,
   });
 
   protocol.handle('app-media', mediaCache.handleRequest);

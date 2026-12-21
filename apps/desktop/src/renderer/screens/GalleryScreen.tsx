@@ -6,9 +6,12 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  LayoutGrid,
+  List,
   Music,
   RefreshCw,
   Search,
+  Trash2,
   X,
   Cable,
 } from 'lucide-react';
@@ -17,17 +20,30 @@ import { api } from '../lib/api';
 import {
   cleanError,
   clsx,
+  formatBytes,
+  formatDateTime,
   formatDuration,
   dayKey,
   formatDayGroup,
 } from '../lib/format';
 import { useAppStore } from '../store';
-import { Button, Checkbox, EmptyState, PageHeader, Spinner } from '../components/ui';
+import { Button, Checkbox, ConfirmDialog, EmptyState, PageHeader, Spinner, Tooltip } from '../components/ui';
 import { MediaViewer } from '../components/MediaViewer';
 
 const PAGE_SIZE = 120;
+const VIEW_MODE_KEY = 'droidbridge.gallery.viewMode';
+const DETAIL_ROW_HEIGHT = 48;
 
+type ViewMode = 'list' | 'grid';
 type GalleryFilter = 'all' | 'image' | 'video';
+
+function loadViewMode(): ViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === 'list' ? 'list' : 'grid';
+  } catch {
+    return 'grid';
+  }
+}
 
 interface HeaderEntry {
   type: 'header';
@@ -45,7 +61,13 @@ interface RowEntry {
   items: MediaItem[];
 }
 
-type GridEntry = HeaderEntry | RowEntry;
+interface ItemEntry {
+  type: 'item';
+  key: string;
+  item: MediaItem;
+}
+
+type GridEntry = HeaderEntry | RowEntry | ItemEntry;
 
 function thumbUrl(deviceId: string, item: MediaItem): string {
   return `app-media://thumb/${encodeURIComponent(deviceId)}/${encodeURIComponent(item.id)}?size=256&v=${item.dateModified}`;
@@ -91,8 +113,11 @@ function Thumbnail({
     >
       <button
         type="button"
-        onClick={(event) => onOpen(event.currentTarget.getBoundingClientRect())}
-        className="absolute inset-0 h-full w-full cursor-zoom-in"
+        onClick={(event) => {
+          if (selectionMode) onToggle();
+          else onOpen(event.currentTarget.getBoundingClientRect());
+        }}
+        className={clsx('absolute inset-0 h-full w-full', selectionMode ? 'cursor-pointer' : 'cursor-zoom-in')}
       >
         {!loaded && !failed && <div className="absolute inset-0 shimmer" />}
         {!loaded && (
@@ -161,6 +186,7 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
   const setTransferCenterOpen = useAppStore((state) => state.setTransferCenterOpen);
 
   const [kind, setKind] = useState<GalleryFilter>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<MediaItem[]>([]);
@@ -171,6 +197,8 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [lightboxItem, setLightboxItem] = useState<MediaItem | null>(null);
   const [lightboxOrigin, setLightboxOrigin] = useState<DOMRect | null>(null);
@@ -374,6 +402,12 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
         collapsed: isCollapsed,
       });
       if (isCollapsed) continue;
+      if (viewMode === 'list') {
+        for (const item of group.items) {
+          result.push({ type: 'item', key: `i:${item.id}`, item });
+        }
+        continue;
+      }
       for (let i = 0; i < group.items.length; i += cols) {
         result.push({
           type: 'row',
@@ -383,19 +417,24 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
       }
     }
     return result;
-  }, [items, cols, collapsed]);
+  }, [items, cols, collapsed, viewMode]);
 
   const virtualizer = useVirtualizer({
     count: entries.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => (entries[index]?.type === 'header' ? 52 : tileSize + gap),
+    estimateSize: (index) => {
+      const entry = entries[index];
+      if (entry?.type === 'item') return DETAIL_ROW_HEIGHT;
+      if (entry?.type === 'header') return viewMode === 'list' ? 44 : 52;
+      return tileSize + gap;
+    },
     overscan: 4,
   });
 
   useEffect(() => {
     virtualizer.measure();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cols, tileSize, entries.length, collapsed]);
+  }, [cols, tileSize, entries.length, collapsed, viewMode]);
 
   const maybeLoadMore = () => {
     if (hasMore && !loading && !loadingMore && !loadingRef.current) void loadPage(false);
@@ -428,9 +467,13 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
     });
   };
 
-  const allLoadedSelected = items.length > 0 && items.every((item) => selected.has(item.id));
-  const toggleSelectAll = (checked: boolean) => {
-    setSelected(checked ? new Set(items.map((item) => item.id)) : new Set());
+  const changeViewMode = (mode: ViewMode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, mode);
+    } catch {
+      // penyimpanan tidak tersedia; pilihan hanya berlaku selama sesi
+    }
   };
 
   const handleImportSelected = async () => {
@@ -499,6 +542,33 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
     }
   };
 
+  const confirmDelete = async () => {
+    if (!deleteIds || deleteIds.length === 0) return;
+    setDeleting(true);
+    try {
+      const res = await api.media.delete(device.id, deleteIds);
+      const deleted = new Set(res.deleted);
+      if (res.deleted.length > 0) {
+        setItems((prev) => prev.filter((item) => !deleted.has(item.id)));
+        setTotal((prev) => Math.max(0, prev - res.deleted.length));
+        setSelected((prev) => new Set([...prev].filter((id) => !deleted.has(id))));
+        if (lightboxItem && deleted.has(lightboxItem.id)) setLightboxItem(null);
+      }
+      if (res.failed.length === 0) {
+        pushToast('success', `${res.deleted.length} media dihapus dari HP.`);
+      } else if (res.deleted.length > 0) {
+        pushToast('error', `${res.deleted.length} media dihapus, ${res.failed.length} gagal: ${res.failed[0]?.message ?? ''}`);
+      } else {
+        pushToast('error', res.failed[0]?.message ?? 'Gagal menghapus media.');
+      }
+      setDeleteIds(null);
+    } catch (err) {
+      pushToast('error', cleanError(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -507,15 +577,17 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
           title="Galeri"
           description={total > 0 ? `${total.toLocaleString('id-ID')} foto & video` : `Foto & video di ${device.name}`}
           actions={
-            <Button
-              variant="ghost"
-              loading={syncing}
-              disabled={!device.online}
-              onClick={() => void handleSync()}
-              icon={<RefreshCw className="h-3.5 w-3.5" />}
-            >
-              {syncing ? 'Menyinkronkan...' : 'Sinkronkan'}
-            </Button>
+            <Tooltip content={syncing ? 'Menyinkronkan...' : 'Sinkronkan'} side="bottom">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Sinkronkan galeri"
+                loading={syncing}
+                disabled={!device.online}
+                onClick={() => void handleSync()}
+                icon={<RefreshCw className="h-3.5 w-3.5" />}
+              />
+            </Tooltip>
           }
         />
 
@@ -565,14 +637,29 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
             )}
           </div>
 
-          {items.length > 0 && (
-            <Checkbox
-              checked={allLoadedSelected}
-              onChange={toggleSelectAll}
-              label={<span className="text-[13px] text-zinc-500">Pilih semua</span>}
-              className="ml-auto shrink-0"
-            />
-          )}
+          <div className="ml-auto flex shrink-0 items-center rounded-lg bg-white/[0.04] p-0.5 ring-1 ring-white/[0.06]">
+            {(
+              [
+                { mode: 'list', label: 'Tampilan detail', icon: List },
+                { mode: 'grid', label: 'Tampilan kartu', icon: LayoutGrid },
+              ] as const
+            ).map(({ mode, label, icon: Icon }) => (
+              <Tooltip key={mode} content={label} side="bottom">
+                <button
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={viewMode === mode}
+                  onClick={() => changeViewMode(mode)}
+                  className={clsx(
+                    'flex h-6 w-7 items-center justify-center rounded-md transition-colors',
+                    viewMode === mode ? 'bg-white/[0.1] text-zinc-100' : 'text-zinc-500 hover:text-zinc-300',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            ))}
+          </div>
         </div>
 
       </div>
@@ -652,6 +739,17 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
           />
         )}
 
+        {items.length > 0 && viewMode === 'list' && (
+          <div className="sticky top-0 z-10 flex items-center gap-3 bg-[#0e0e10] px-2 py-2 text-[11px] uppercase tracking-wide text-zinc-600">
+            <span className="w-4 shrink-0" />
+            <span className="w-8 shrink-0" />
+            <span className="min-w-0 flex-1">Nama</span>
+            <span className="w-24 shrink-0 text-right">Ukuran</span>
+            <span className="w-40 shrink-0 text-right">Diubah</span>
+            <span className="w-40 shrink-0 text-right">Diambil</span>
+          </div>
+        )}
+
         {items.length > 0 && (
           <div className="relative" style={{ height: virtualizer.getTotalSize() + 12 }}>
             {virtualizer.getVirtualItems().map((virtualRow) => {
@@ -663,7 +761,10 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
                 return (
                   <div
                     key={entry.key}
-                    className="absolute left-0 right-0 flex items-end justify-between gap-3 pb-2.5"
+                    className={clsx(
+                      'absolute left-0 right-0 flex justify-between gap-3',
+                      viewMode === 'list' ? 'items-center pb-1' : 'items-end pb-2.5',
+                    )}
                     style={{ top: virtualRow.start, height: virtualRow.size }}
                   >
                     <button
@@ -693,6 +794,45 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
                       }
                       className="shrink-0"
                     />
+                  </div>
+                );
+              }
+              if (entry.type === 'item') {
+                const item = entry.item;
+                const isSelected = selected.has(item.id);
+                return (
+                  <div
+                    key={entry.key}
+                    className={clsx(
+                      'absolute inset-x-0 flex cursor-pointer items-center gap-3 rounded-md px-2 text-[13px] transition-colors',
+                      isSelected ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]',
+                    )}
+                    style={{ top: virtualRow.start, height: virtualRow.size }}
+                    onClick={() => {
+                      if (selected.size > 0) toggleSelect(item.id);
+                      else openLightbox(item, null);
+                    }}
+                  >
+                    <span className="flex shrink-0" onClick={(event) => event.stopPropagation()}>
+                      <Checkbox checked={isSelected} onChange={() => toggleSelect(item.id)} />
+                    </span>
+                    <img
+                      src={thumbUrl(device.id, item)}
+                      alt=""
+                      loading="lazy"
+                      draggable={false}
+                      className="h-8 w-8 shrink-0 rounded bg-white/[0.03] object-cover"
+                    />
+                    <span className="min-w-0 flex-1 truncate text-zinc-200">{item.displayName}</span>
+                    <span className="w-24 shrink-0 text-right text-xs tabular-nums text-zinc-500">
+                      {formatBytes(item.sizeBytes)}
+                    </span>
+                    <span className="w-40 shrink-0 text-right text-xs tabular-nums text-zinc-500">
+                      {item.dateModified ? formatDateTime(item.dateModified) : '—'}
+                    </span>
+                    <span className="w-40 shrink-0 text-right text-xs tabular-nums text-zinc-500">
+                      {item.dateTaken ? formatDateTime(item.dateTaken) : '—'}
+                    </span>
                   </div>
                 );
               }
@@ -745,6 +885,13 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
             <Button variant="outline" size="sm" className="ml-2" onClick={() => setSelected(new Set())}>
               Batal
             </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              aria-label="Hapus media terpilih"
+              onClick={() => setDeleteIds([...selected])}
+              icon={<Trash2 className="h-3.5 w-3.5" />}
+            />
             <Button variant="primary" size="sm" loading={importing} onClick={() => void handleImportSelected()} icon={<Download className="h-3.5 w-3.5" />}>
               Simpan ke PC
             </Button>
@@ -763,8 +910,18 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
           error={previewError}
           onClose={() => setLightboxItem(null)}
           onDownload={() => void downloadSingle(lightboxItem)}
+          onDelete={() => setDeleteIds([lightboxItem.id])}
         />
       )}
+
+      <ConfirmDialog
+        open={deleteIds !== null}
+        title={deleteIds && deleteIds.length > 1 ? `Hapus ${deleteIds.length} media?` : 'Hapus media ini?'}
+        description={`Media akan dihapus permanen dari ${device.name}. Tindakan ini tidak bisa dibatalkan.`}
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onClose={() => setDeleteIds(null)}
+      />
     </div>
   );
 }

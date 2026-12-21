@@ -95,6 +95,7 @@ export function Sidebar() {
   const device = currentDevice?.online ? currentDevice : null;
   // Tanpa HP mode cepat, HP yang terbaca lewat MTP ditampilkan sebagai mode dasar.
   const mtpDevice = useAppStore((state) => (device ? null : (state.mtpDevices[0] ?? null)));
+  const mtpChargingOnly = useAppStore((state) => state.mtpChargingOnly);
 
   const activeJobs = Object.values(transfers).filter((t) =>
     ['queued', 'running'].includes(t.status),
@@ -191,15 +192,33 @@ export function Sidebar() {
             <div className="flex items-center gap-2.5">
               <Smartphone className="h-4 w-4 shrink-0 text-zinc-400" strokeWidth={1.8} />
               <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-100">{mtpDevice.name}</p>
-              {/* Mode dasar (MTP): cukup tanda seru, penjelasan lengkap ada di banner layar File. */}
+              {/* Mode dasar (MTP): cukup tanda seru, penjelasan lengkap ada di kartu layar File. */}
               <Tooltip
                 className="shrink-0"
+                side="right"
                 content={
-                  <>
-                    <span className="font-medium text-amber-300">Mode lambat</span>
-                    <br />
-                    Tanpa USB debugging, transfer lebih lambat.
-                  </>
+                  mtpChargingOnly ? (
+                    <span className="block w-[220px] py-0.5">
+                      <span className="flex items-center gap-1.5 font-medium text-amber-300">
+                        <CircleAlert className="h-3.5 w-3.5" />
+                        Hanya mengisi daya
+                      </span>
+                      <span className="mt-1 block text-zinc-400">
+                        File belum bisa dibaca. Di HP, ubah mode USB ke{' '}
+                        <span className="text-zinc-200">"Transfer file"</span>.
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="block w-[220px] py-0.5">
+                      <span className="flex items-center gap-1.5 font-medium text-amber-300">
+                        <CircleAlert className="h-3.5 w-3.5" />
+                        Mode lambat
+                      </span>
+                      <span className="mt-1 block text-zinc-400">
+                        USB debugging belum aktif, jadi transfer lebih lambat. Aktifkan untuk mode cepat.
+                      </span>
+                    </span>
+                  )
                 }
               >
                 <CircleAlert className="h-3.5 w-3.5 text-amber-400" />
@@ -216,7 +235,7 @@ export function Sidebar() {
       </div>
 
       <nav className="mt-6 flex-1 space-y-0.5 overflow-y-auto px-3">
-        {!mtpDevice && NAV_ITEMS.map((item) => (
+        {NAV_ITEMS.map((item) => (
           <NavButton
             key={item.id}
             label={item.label}

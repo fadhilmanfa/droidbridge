@@ -17,11 +17,13 @@ import com.droidbridge.core.media.ThumbnailProvider
 import com.droidbridge.core.protocol.API_PREFIX
 import com.droidbridge.core.protocol.DeviceInfo
 import com.droidbridge.core.protocol.EXTERNAL_PORT_FILE_NAME
+import com.droidbridge.core.protocol.FsDeleteRequest
 import com.droidbridge.core.protocol.FsEntriesResponse
 import com.droidbridge.core.protocol.FsEntry
 import com.droidbridge.core.protocol.FsRoot
 import com.droidbridge.core.protocol.FsRootsResponse
 import com.droidbridge.core.protocol.HandshakeResponse
+import com.droidbridge.core.protocol.MediaDeleteRequest
 import com.droidbridge.core.protocol.PROTOCOL_VERSION
 import com.droidbridge.core.protocol.PairRequest
 import com.droidbridge.core.protocol.PairResponse
@@ -235,6 +237,18 @@ class DroidBridgeServer(
                         }
                     }
 
+                    post("/media/delete") {
+                        val req = runCatching { call.receive<MediaDeleteRequest>() }.getOrNull()
+                        if (req == null) {
+                            call.respond(
+                                HttpStatusCode.BadRequest,
+                                com.droidbridge.core.protocol.apiError("INVALID_INPUT", "Permintaan hapus tidak valid."),
+                            )
+                            return@post
+                        }
+                        call.respond(mediaRepository.deleteMedia(req.ids))
+                    }
+
                     get("/fs/roots") {
                         val roots = mediaRepository.virtualRootEntries() + safRepository.listRoots()
                         call.respond(FsRootsResponse(roots))
@@ -271,6 +285,25 @@ class DroidBridgeServer(
                             val mime = entry.mimeType ?: "application/octet-stream"
                             val etag = RangeParser.etag(entry.docId, total, entry.lastModified)
                             streamLimiter.withPermit { call.respondPfdStream(pfd, total, mime, etag) }
+                        }
+                    }
+
+                    post("/fs/delete") {
+                        val req = runCatching { call.receive<FsDeleteRequest>() }.getOrNull()
+                        if (req == null) {
+                            call.respond(
+                                HttpStatusCode.BadRequest,
+                                com.droidbridge.core.protocol.apiError("INVALID_INPUT", "Permintaan hapus tidak valid."),
+                            )
+                            return@post
+                        }
+                        if (req.rootId.startsWith("media:")) {
+                            val result = mediaRepository.deleteVirtualEntries(req.rootId, req.docIds)
+                            if (result == null) call.notFound("Folder tidak ditemukan.") else call.respond(result)
+                        } else {
+                            val record = safRepository.findRecord(req.rootId)
+                                ?: return@post call.notFound("Folder tidak ditemukan.")
+                            call.respond(safRepository.deleteEntries(record, req.docIds))
                         }
                     }
 

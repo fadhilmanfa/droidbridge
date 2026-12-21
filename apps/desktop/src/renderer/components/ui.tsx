@@ -164,7 +164,7 @@ const variantClass: Record<ButtonVariant, string> = {
     'bg-white/[0.06] text-zinc-200 hover:bg-white/[0.1] active:bg-white/[0.08] disabled:text-zinc-600 disabled:hover:bg-white/[0.06]',
   ghost: 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 disabled:text-zinc-600 disabled:hover:bg-transparent',
   danger:
-    'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 active:bg-rose-500/20 disabled:bg-rose-500/10 disabled:text-rose-300/50',
+    'bg-red-500 text-white hover:bg-red-400 active:bg-red-600 disabled:bg-red-500/40 disabled:text-white/70',
   outline:
     'text-zinc-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.04] hover:text-zinc-100 disabled:text-zinc-600',
 };
@@ -349,7 +349,7 @@ export function Tooltip({
   className,
 }: {
   content: ReactNode;
-  side?: 'top' | 'bottom';
+  side?: 'top' | 'bottom' | 'right';
   children: ReactNode;
   className?: string;
 }) {
@@ -362,7 +362,8 @@ export function Tooltip({
     timer.current = setTimeout(() => {
       const rect = anchor.current?.getBoundingClientRect();
       if (!rect) return;
-      setPos({ x: rect.left + rect.width / 2, y: side === 'top' ? rect.top - 8 : rect.bottom + 8 });
+      if (side === 'right') setPos({ x: rect.right + 10, y: rect.top + rect.height / 2 });
+      else setPos({ x: rect.left + rect.width / 2, y: side === 'top' ? rect.top - 8 : rect.bottom + 8 });
     }, 250);
   };
   const hide = () => {
@@ -389,9 +390,10 @@ export function Tooltip({
             role="tooltip"
             className="pointer-events-none fixed z-[100] max-w-[240px] rounded-md bg-[#1c1c1f] px-2.5 py-1.5 text-[11px] leading-snug text-zinc-200 shadow-lg shadow-black/40 ring-1 ring-white/[0.08] animate-fade-in"
             style={{
-              left: Math.max(8, Math.min(pos.x, window.innerWidth - 8)),
+              left: side === 'right' ? pos.x : Math.max(8, Math.min(pos.x, window.innerWidth - 8)),
               top: pos.y,
-              transform: side === 'top' ? 'translate(-50%, -100%)' : 'translateX(-50%)',
+              transform:
+                side === 'right' ? 'translateY(-50%)' : side === 'top' ? 'translate(-50%, -100%)' : 'translateX(-50%)',
             }}
           >
             {content}
@@ -500,6 +502,51 @@ export function Modal({
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** Dialog konfirmasi aksi berbahaya (mis. hapus permanen). */
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel = 'Hapus',
+  cancelLabel = 'Batal',
+  loading = false,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  description?: ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  loading?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={() => {
+        if (!loading) onClose();
+      }}
+      title={title}
+      maxWidth="max-w-sm"
+      closable={!loading}
+    >
+      <div className="px-6 pb-6 pt-2">
+        {description && <p className="text-[13px] leading-relaxed text-zinc-400">{description}</p>}
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose} disabled={loading}>
+            {cancelLabel}
+          </Button>
+          <Button variant="danger" onClick={onConfirm} loading={loading}>
+            {confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

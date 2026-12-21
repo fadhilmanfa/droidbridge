@@ -1,10 +1,24 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import type { MtpDevice, MtpEntry, MtpImportInput, PreviewResult, TransferProgress } from '@droidbridge/protocol';
+import type {
+  DeleteFailure,
+  DeleteResult,
+  MtpBackupInput,
+  MtpDevice,
+  MtpDeviceInfo,
+  MtpEntry,
+  MtpImportInput,
+  MtpMediaItem,
+  PreviewResult,
+  TransferJobType,
+  TransferProgress,
+} from '@droidbridge/protocol';
+import { assignBackupDestinations, buildBackupDiff, presetPrefixes, type BackupSourceItem } from './backupPlan.js';
+import type { AppDatabase } from './db.js';
 import { DroidBridgeError, errorMessage } from './errors.js';
 import type { EventBus } from './events.js';
 import { mimeFromFileName, sanitizeSegment, uniqueDestinationPath } from './pathUtils.js';
@@ -31,6 +45,39 @@ interface CopyTask {
 interface ActiveJob {
   child: ReturnType<typeof spawn> | null;
   cancelled: boolean;
+  /** Diisi untuk job backup: HP yang sedang di-backup (satu backup per HP). */
+  backupDeviceId?: string;
+}
+
+interface RawInfo {
+  name?: unknown;
+  manufacturer?: unknown;
+  model?: unknown;
+  serial?: unknown;
+  firmware?: unknown;
+  protocol?: unknown;
+  batteryLevel?: unknown;
+  powerSource?: unknown;
+  storages?: { name?: unknown; fileSystem?: unknown; capacity?: unknown; free?: unknown }[];
+}
+
+function newProgress(jobId: string, type: TransferJobType, deviceId: string, label: string): TransferProgress {
+  return {
+    jobId,
+    type,
+    deviceId,
+    label,
+    status: 'queued',
+    bytesDone: 0,
+    bytesTotal: 0,
+    filesTotal: 0,
+    filesDone: 0,
+    filesFailed: 0,
+    currentFile: null,
+    speedBps: 0,
+    etaSeconds: null,
+    error: null,
+  };
 }
 
 interface ThumbRequest {
@@ -45,6 +92,8 @@ interface ThumbRequest {
 const THUMB_SIZE = 256;
 const POLL_MS = 3_000;
 const EMIT_INTERVAL_MS = 150;
+/** Hasil pemindaian galeri dikirim ke renderer paling sering tiap selang ini. */
+const SCAN_EMIT_MS = 300;
 
 async function readThumb(file: string): Promise<string> {
   return `data:image/jpeg;base64,${(await readFile(file)).toString('base64')}`;
@@ -64,19 +113,29 @@ export class MtpManager {
   private polling = false;
   private devices: MtpDevice[] = [];
   private readonly jobs = new Map<string, ActiveJob>();
+  private readonly scans = new Map<string, ActiveJob>();
   private readonly thumbDir: string;
   private readonly previewDir: string;
+  private readonly db: AppDatabase | null;
   private thumbWorker: ReturnType<typeof spawn> | null = null;
   private readonly thumbQueue: ThumbRequest[] = [];
   private thumbInFlight: ThumbRequest | null = null;
   private readonly thumbWaiting = new Map<string, Promise<string | null>>();
 
-  constructor(options: { helperCandidates: string[]; events: EventBus; thumbDir: string; previewDir: string }) {
+  constructor(options: {
+    helperCandidates: string[];
+    events: EventBus;
+    thumbDir: string;
+    previewDir: string;
+    /** Untuk backup: riwayat (tabel jobs) dan manifest file yang sudah di-backup. */
+    db?: AppDatabase;
+  }) {
     this.helper =
       process.platform === 'win32' ? (options.helperCandidates.find((p) => existsSync(p)) ?? null) : null;
     this.events = options.events;
     this.thumbDir = options.thumbDir;
     this.previewDir = options.previewDir;
+    this.db = options.db ?? null;
   }
 
   get supported(): boolean {
@@ -94,7 +153,7 @@ export class MtpManager {
     this.timer = null;
     this.cancelThumbnails();
     this.thumbWorker?.kill();
-    for (const job of this.jobs.values()) {
+    for (const job of [...this.jobs.values(), ...this.scans.values()]) {
       job.cancelled = true;
       job.child?.kill();
     }
@@ -126,22 +185,7 @@ export class MtpManager {
     const jobId = randomUUID();
     const job: ActiveJob = { child: null, cancelled: false };
     this.jobs.set(jobId, job);
-    const state: TransferProgress = {
-      jobId,
-      type: 'import',
-      deviceId: input.deviceId,
-      label: `Impor ${input.items.length} item ke PC (MTP)`,
-      status: 'queued',
-      bytesDone: 0,
-      bytesTotal: 0,
-      filesTotal: 0,
-      filesDone: 0,
-      filesFailed: 0,
-      currentFile: null,
-      speedBps: 0,
-      etaSeconds: null,
-      error: null,
-    };
+    const state = newProgress(jobId, 'import', input.deviceId, `Impor ${input.items.length} item ke PC (MTP)`);
     this.events.emit('transferProgress', { ...state });
     void this.runImport(input, job, state).finally(() => this.jobs.delete(jobId));
     return { jobId };
@@ -152,6 +196,179 @@ export class MtpManager {
     if (!job) return;
     job.cancelled = true;
     job.child?.kill();
+  }
+
+  /** Hapus file/folder di HP lewat mtp-helper (`delete-batch`). Hasil dilaporkan per item. */
+  async deleteItems(ids: string[]): Promise<DeleteResult> {
+    const helper = this.requireHelper();
+    if (ids.length === 0) return { deleted: [], failed: [] };
+
+    const result = await new Promise<DeleteResult>((resolve, reject) => {
+      const child = spawn(helper, ['delete-batch'], { windowsHide: true });
+      const deleted: string[] = [];
+      const failed: DeleteFailure[] = [];
+      const handled = new Set<number>();
+      let fatal: string | null = null;
+      const lines = createInterface({ input: child.stdout! });
+      lines.on('line', (line) => {
+        try {
+          const msg = JSON.parse(line) as { type?: string; index?: number; message?: string };
+          if (msg.type === 'error') {
+            fatal = msg.message ?? 'Gagal menghapus item.';
+            return;
+          }
+          if (msg.type !== 'done' && msg.type !== 'fileError') return;
+          const index = msg.index ?? -1;
+          const id = index >= 0 ? ids[index] : undefined;
+          if (!id) return;
+          handled.add(index);
+          if (msg.type === 'done') deleted.push(id);
+          else failed.push({ id, message: msg.message ?? 'Gagal menghapus item.' });
+        } catch {
+          // baris non-JSON diabaikan
+        }
+      });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (fatal) {
+          reject(new DroidBridgeError(fatal, 'MTP_DELETE_FAILED'));
+          return;
+        }
+        if (code !== 0) {
+          reject(new DroidBridgeError(`mtp-helper keluar dengan kode ${code}.`, 'MTP_DELETE_FAILED'));
+          return;
+        }
+        for (let index = 0; index < ids.length; index += 1) {
+          if (!handled.has(index)) failed.push({ id: ids[index]!, message: 'Tidak ada respons dari mtp-helper.' });
+        }
+        resolve({ deleted, failed });
+      });
+      child.stdin?.on('error', () => {
+        // proses sudah berhenti; ditangani di 'close'
+      });
+      child.stdin?.end(ids.join('\n') + '\n', 'utf8');
+    });
+
+    // Buang cache preview milik item yang sudah terhapus.
+    if (existsSync(this.previewDir)) {
+      for (const id of result.deleted) {
+        const hash = createHash('sha1').update(id).digest('hex');
+        try {
+          for (const name of readdirSync(this.previewDir)) {
+            if (name.startsWith(hash)) await rm(join(this.previewDir, name), { force: true });
+          }
+        } catch {
+          // abaikan; cache boleh tertinggal
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Pindai foto & video HP (DCIM, Pictures, Movies) dalam satu proses mtp-helper (`media`).
+   * Hasil dikirim bertahap lewat event `mtpMediaScan` agar galeri terisi sambil pemindaian berjalan.
+   */
+  scanMedia(scanId: string, deviceId: string): Promise<{ total: number; storages: number }> {
+    this.cancelScan(scanId);
+    const job: ActiveJob = { child: null, cancelled: false };
+    this.scans.set(scanId, job);
+
+    let pending: MtpMediaItem[] = [];
+    let storages: number | null = null;
+    let folder: string | null = null;
+    let total = 0;
+    let lastEmit = 0;
+    const flush = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastEmit < SCAN_EMIT_MS) return;
+      lastEmit = now;
+      if (job.cancelled) return;
+      this.events.emit('mtpMediaScan', { scanId, items: pending, storages, folder });
+      pending = [];
+    };
+
+    return this.runMediaHelper(['media', deviceId], job, {
+      storages: (names) => {
+        storages = names.length;
+        flush(true);
+      },
+      folder: (path) => {
+        folder = path;
+        flush();
+      },
+      item: (item) => {
+        pending.push(item);
+        total += 1;
+        flush();
+      },
+    })
+      .then((result) => ({ total, storages: result.storages.length }))
+      .finally(() => {
+        if (this.scans.get(scanId) === job) this.scans.delete(scanId);
+        folder = null;
+        flush(true);
+      });
+  }
+
+  cancelScan(scanId: string): void {
+    const job = this.scans.get(scanId);
+    if (!job) return;
+    job.cancelled = true;
+    job.child?.kill();
+    this.scans.delete(scanId);
+  }
+
+  /** Info HP lewat properti WPD (nama, produsen, model, baterai, penyimpanan). */
+  async info(deviceId: string): Promise<MtpDeviceInfo> {
+    const raw = (await this.run(['info', deviceId])) as RawInfo;
+    const num = (value: unknown) => (typeof value === 'number' && value >= 0 ? value : null);
+    const str = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+    const power = num(raw.powerSource);
+    return {
+      name: str(raw.name) ?? 'HP Android',
+      manufacturer: str(raw.manufacturer),
+      model: str(raw.model),
+      serial: str(raw.serial),
+      firmware: str(raw.firmware),
+      protocol: str(raw.protocol),
+      batteryLevel: num(raw.batteryLevel) !== null ? Math.min(100, num(raw.batteryLevel)!) : null,
+      powerSource: power === 0 ? 'battery' : power === 1 ? 'external' : null,
+      storages: (Array.isArray(raw.storages) ? raw.storages : []).map((s) => ({
+        name: str(s.name) ?? 'Penyimpanan',
+        fileSystem: str(s.fileSystem),
+        capacityBytes: num(s.capacity),
+        freeBytes: num(s.free),
+      })),
+    };
+  }
+
+  /**
+   * Backup bertahap lewat MTP: seperti backup mode cepat (preset folder, manifest, riwayat di tabel jobs),
+   * hanya file baru/berubah yang disalin ke <tujuan>/<nama HP>/Media/...
+   */
+  async startBackup(input: MtpBackupInput): Promise<{ jobId: string }> {
+    this.requireHelper();
+    if (!this.db) throw new DroidBridgeError('Database belum siap.', 'NOT_READY');
+    const destination = input.destination.trim();
+    const presets = [...new Set(input.presets)];
+    if (!destination) throw new DroidBridgeError('Folder tujuan backup belum dipilih.', 'INVALID_INPUT');
+    if (presets.length === 0) throw new DroidBridgeError('Pilih minimal satu kategori untuk di-backup.', 'INVALID_INPUT');
+    const running = [...this.jobs.values()].some((j) => j.backupDeviceId === input.deviceId);
+    if (running) throw new DroidBridgeError('Backup untuk HP ini masih berjalan.', 'BUSY');
+    mkdirSync(destination, { recursive: true });
+
+    const jobId = randomUUID();
+    const label = 'Backup media (mode lambat)';
+    const payload = (skippedCount: number) =>
+      JSON.stringify({ destination, presets, includeSafRootIds: [], skippedCount, mode: 'mtp' });
+    this.db.insertJob({ id: jobId, type: 'backup', deviceId: input.deviceId, label, payloadJson: payload(0), status: 'queued' });
+    const job: ActiveJob = { child: null, cancelled: false, backupDeviceId: input.deviceId };
+    this.jobs.set(jobId, job);
+    const state = newProgress(jobId, 'backup', input.deviceId, label);
+    this.events.emit('transferProgress', { ...state });
+    void this.runBackup({ ...input, destination, presets }, job, state, payload).finally(() => this.jobs.delete(jobId));
+    return { jobId };
   }
 
   // ---------------------------------------------------------------------------
@@ -174,10 +391,11 @@ export class MtpManager {
     }
   }
 
-  private async runImport(input: MtpImportInput, job: ActiveJob, state: TransferProgress): Promise<void> {
+  /** Pengirim progress transfer (dibatasi frekuensinya) beserta hitungan kecepatan & sisa waktu. */
+  private progressEmitter(state: TransferProgress): (force?: boolean) => void {
     const startedAt = Date.now();
     let lastEmit = 0;
-    const emit = (force = false) => {
+    return (force = false) => {
       const now = Date.now();
       if (!force && now - lastEmit < EMIT_INTERVAL_MS) return;
       lastEmit = now;
@@ -189,7 +407,77 @@ export class MtpManager {
           : null;
       this.events.emit('transferProgress', { ...state });
     };
+  }
 
+  /** Salin file satu per satu (satu proses copy-batch) sambil memperbarui progress job. */
+  private async copyWithProgress(
+    files: { id: string; target: string; name: string }[],
+    job: ActiveJob,
+    state: TransferProgress,
+    emit: (force?: boolean) => void,
+    onDone?: (index: number, bytes: number) => void,
+  ): Promise<void> {
+    if (files.length === 0 || job.cancelled) return;
+    let base = 0;
+    let current = -1;
+    const startFile = (index: number) => {
+      if (index === current) return;
+      current = index;
+      base = state.bytesDone;
+      state.currentFile = files[index]?.name ?? null;
+      emit(true);
+    };
+    startFile(0);
+    await this.copyBatch(
+      files.map(({ id, target }) => ({ id, target })),
+      job,
+      {
+        progress: (index, done) => {
+          startFile(index);
+          state.bytesDone = base + done;
+          emit();
+        },
+        done: (index, bytes) => {
+          startFile(index);
+          state.bytesDone = base + bytes;
+          state.filesDone += 1;
+          onDone?.(index, bytes);
+          emit(true);
+          startFile(index + 1);
+        },
+        failed: (index, message) => {
+          startFile(index);
+          void rm(`${files[index]?.target}.part`, { force: true });
+          state.bytesDone = base;
+          state.filesFailed += 1;
+          state.error = message;
+          emit(true);
+          startFile(index + 1);
+        },
+      },
+    );
+    if (job.cancelled && current >= 0 && files[current]) {
+      await rm(`${files[current]!.target}.part`, { force: true });
+    }
+  }
+
+  /** Status akhir job dari hitungan berhasil/gagal. */
+  private settle(state: TransferProgress, job: ActiveJob): void {
+    state.currentFile = null;
+    if (job.cancelled) {
+      state.status = 'cancelled';
+      state.error = null;
+    } else if (state.filesFailed > 0) {
+      state.status = state.filesDone > 0 ? 'completed' : 'failed';
+      state.error = `${state.filesFailed} file gagal disalin. ${state.error ?? ''}`.trim();
+    } else {
+      state.status = 'completed';
+      state.error = null;
+    }
+  }
+
+  private async runImport(input: MtpImportInput, job: ActiveJob, state: TransferProgress): Promise<void> {
+    const emit = this.progressEmitter(state);
     try {
       state.status = 'running';
       state.currentFile = 'Membaca daftar file...';
@@ -201,74 +489,196 @@ export class MtpManager {
 
       // Tentukan nama tujuan di muka (unik juga di antara file dalam batch yang sama).
       const reserved = new Set<string>();
-      const targets = tasks.map((task) => {
+      const files = tasks.map((task) => {
         mkdirSync(task.directory, { recursive: true });
         const target = uniqueDestinationPath(task.directory, sanitizeSegment(task.entry.name), (c) =>
           reserved.has(c.toLowerCase()),
         );
         reserved.add(target.toLowerCase());
-        return target;
+        return { id: task.entry.id, target, name: task.entry.name };
       });
 
-      if (tasks.length > 0 && !job.cancelled) {
-        let base = 0;
-        let current = -1;
-        const startFile = (index: number) => {
-          if (index === current) return;
-          current = index;
-          base = state.bytesDone;
-          state.currentFile = tasks[index]?.entry.name ?? null;
-          emit(true);
-        };
-        startFile(0);
-        await this.copyBatch(
-          tasks.map((task, i) => ({ id: task.entry.id, target: targets[i]! })),
-          job,
-          {
-            progress: (index, done) => {
-              startFile(index);
-              state.bytesDone = base + done;
-              emit();
-            },
-            done: (index, bytes) => {
-              startFile(index);
-              state.bytesDone = base + bytes;
-              state.filesDone += 1;
-              emit(true);
-              startFile(index + 1);
-            },
-            failed: (index, message) => {
-              startFile(index);
-              void rm(`${targets[index]}.part`, { force: true });
-              state.bytesDone = base;
-              state.filesFailed += 1;
-              state.error = message;
-              emit(true);
-              startFile(index + 1);
-            },
-          },
-        );
-        if (job.cancelled && current >= 0 && targets[current]) {
-          await rm(`${targets[current]}.part`, { force: true });
-        }
-      }
-
-      state.currentFile = null;
-      if (job.cancelled) {
-        state.status = 'cancelled';
-      } else if (state.filesFailed > 0) {
-        state.status = state.filesDone > 0 ? 'completed' : 'failed';
-        state.error = `${state.filesFailed} file gagal disalin. ${state.error ?? ''}`.trim();
-      } else {
-        state.status = 'completed';
-        state.error = null;
-      }
+      await this.copyWithProgress(files, job, state, emit);
+      this.settle(state, job);
     } catch (err) {
       state.status = job.cancelled ? 'cancelled' : 'failed';
       state.error = job.cancelled ? null : errorMessage(err);
     }
     state.etaSeconds = null;
     emit(true);
+  }
+
+  private async runBackup(
+    input: MtpBackupInput,
+    job: ActiveJob,
+    state: TransferProgress,
+    payload: (skippedCount: number) => string,
+  ): Promise<void> {
+    const db = this.db!;
+    const emit = this.progressEmitter(state);
+    let skippedCount = 0;
+    try {
+      state.status = 'running';
+      state.currentFile = 'Memeriksa file di HP...';
+      db.updateJob(state.jobId, { status: 'running' });
+      emit(true);
+
+      // Folder akar dari preset ("DCIM/" → "DCIM"); dipindai di semua penyimpanan HP.
+      const roots = [...new Set(presetPrefixes(input.presets).map((p) => p.replace(/\/+$/, '')))];
+      const found: MtpMediaItem[] = [];
+      let storageNames: string[] = [];
+      await this.runMediaHelper(['media', input.deviceId, roots.join(',')], job, {
+        storages: (names) => {
+          storageNames = names;
+        },
+        folder: (path) => {
+          state.currentFile = `Memeriksa ${path.split('/').slice(1).join('/') || path}`;
+          emit();
+        },
+        item: (item) => found.push(item),
+      });
+      if (job.cancelled) throw new DroidBridgeError('Dibatalkan.', 'CANCELLED');
+      if (storageNames.length === 0) {
+        throw new DroidBridgeError('Penyimpanan HP belum terbaca. Ubah mode USB di HP ke "Transfer file".', 'MTP_NO_STORAGE');
+      }
+
+      // Penyimpanan pertama (internal) langsung di Media/...; penyimpanan lain (kartu SD) di Media/<nama>/...
+      const primary = storageNames[0];
+      const ids = new Map<string, string>();
+      const sourceItems: BackupSourceItem[] = found.map((item) => {
+        const [storage = '', ...folderSegments] = item.folder.split('/');
+        const segments = storage === primary ? [...folderSegments, item.name] : [storage, ...folderSegments, item.name];
+        const sourceKey = `mtp:${item.folder}/${item.name}`;
+        ids.set(sourceKey, item.id);
+        return {
+          sourceKey,
+          type: 'media',
+          relSegments: segments,
+          displayPath: segments.join('/'),
+          sizeBytes: item.size ?? 0,
+          dateModified: item.modified ?? item.created ?? 0,
+          mimeType: mimeFromFileName(item.name),
+        };
+      });
+
+      const manifest = db.getManifestMap(input.deviceId, input.destination);
+      const diff = buildBackupDiff(sourceItems, manifest);
+      const assigned = assignBackupDestinations(input.destination, input.deviceName, diff.toDownload, manifest);
+      skippedCount = diff.skippedCount;
+      state.filesTotal = assigned.length;
+      state.bytesTotal = diff.totalBytesToDownload;
+      state.label =
+        assigned.length === 0
+          ? `Backup — semua ${skippedCount} file sudah terbaru`
+          : `Backup ${assigned.length} file${skippedCount > 0 ? ` (${skippedCount} dilewati)` : ''}`;
+      state.currentFile = null;
+      db.updateJob(state.jobId, { filesTotal: state.filesTotal, bytesTotal: state.bytesTotal, payloadJson: payload(skippedCount) });
+      emit(true);
+
+      for (const entry of assigned) mkdirSync(dirname(entry.localPath), { recursive: true });
+      await this.copyWithProgress(
+        assigned.map((entry) => ({ id: ids.get(entry.item.sourceKey)!, target: entry.localPath, name: entry.item.displayPath })),
+        job,
+        state,
+        emit,
+        (index, bytes) => {
+          const entry = assigned[index];
+          if (!entry) return;
+          db.upsertManifest({
+            deviceId: input.deviceId,
+            destination: input.destination,
+            sourceKey: entry.item.sourceKey,
+            relPath: entry.relPath,
+            sizeBytes: bytes,
+            dateModified: entry.item.dateModified,
+            etag: null,
+            localPath: entry.localPath,
+            backedUpAt: Date.now(),
+          });
+        },
+      );
+      this.settle(state, job);
+    } catch (err) {
+      state.status = job.cancelled ? 'cancelled' : 'failed';
+      state.error = job.cancelled ? null : errorMessage(err);
+    }
+    state.currentFile = null;
+    state.etaSeconds = null;
+    // Lepas kunci "satu backup per HP" sebelum status akhir dikirim, agar backup baru bisa langsung dimulai.
+    job.backupDeviceId = undefined;
+    emit(true);
+    db.updateJob(state.jobId, {
+      status: state.status,
+      bytesDone: state.bytesDone,
+      bytesTotal: state.bytesTotal,
+      filesTotal: state.filesTotal,
+      filesDone: state.filesDone,
+      filesFailed: state.filesFailed,
+      error: state.status === 'cancelled' ? 'Dibatalkan oleh pengguna' : state.error,
+      payloadJson: payload(skippedCount),
+      finishedAt: Date.now(),
+    });
+  }
+
+  /**
+   * Jalankan `mtp-helper media ...` dan teruskan tiap baris hasilnya.
+   * Selesai saat proses keluar; gagal bila dibatalkan atau helper melaporkan error.
+   */
+  private runMediaHelper(
+    args: string[],
+    job: ActiveJob,
+    handlers: {
+      storages: (names: string[]) => void;
+      folder: (path: string) => void;
+      item: (item: MtpMediaItem) => void;
+    },
+  ): Promise<{ storages: string[] }> {
+    const helper = this.requireHelper();
+    return new Promise((resolve, reject) => {
+      const child = spawn(helper, args, { windowsHide: true });
+      job.child = child;
+      let storages: string[] = [];
+      let finished = false;
+      let fatal: string | null = null;
+      const lines = createInterface({ input: child.stdout });
+      lines.on('line', (line) => {
+        let msg: { type?: string; count?: number; names?: string[]; path?: string; entry?: RawEntry & { folder?: string }; message?: string };
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          return; // baris non-JSON diabaikan
+        }
+        if (msg.type === 'storages') {
+          storages = Array.isArray(msg.names) ? msg.names : Array.from({ length: msg.count ?? 0 }, (_, i) => `Penyimpanan ${i + 1}`);
+          handlers.storages(storages);
+        } else if (msg.type === 'folder' && msg.path) {
+          handlers.folder(msg.path);
+        } else if (msg.type === 'item' && msg.entry && typeof msg.entry.id === 'string') {
+          const e = msg.entry;
+          handlers.item({
+            id: e.id,
+            name: e.name,
+            isFolder: false,
+            size: e.size >= 0 ? e.size : null,
+            modified: e.modified >= 0 ? e.modified : null,
+            created: e.created >= 0 ? e.created : null,
+            folder: e.folder ?? '',
+          });
+        } else if (msg.type === 'done') {
+          finished = true;
+        } else if (msg.type === 'error') {
+          fatal = msg.message ?? 'Gagal membaca HP.';
+        }
+      });
+      child.on('error', (err) => reject(err));
+      // 'close' (bukan 'exit') agar semua baris stdout sudah terbaca.
+      child.on('close', (code) => {
+        job.child = null;
+        if (job.cancelled) reject(new DroidBridgeError('Dibatalkan.', 'CANCELLED'));
+        else if (code === 0 && finished) resolve({ storages });
+        else reject(new DroidBridgeError(fatal ?? `mtp-helper keluar dengan kode ${code}.`, 'MTP_FAILED'));
+      });
+    });
   }
 
   /** Jabarkan pilihan (file + folder, rekursif) menjadi daftar file beserta folder tujuannya. */
@@ -458,7 +868,7 @@ export class MtpManager {
           reject(new DroidBridgeError(error.message ?? 'Gagal membaca HP lewat MTP.', 'MTP_FAILED'));
         } else if (err) {
           reject(new DroidBridgeError(`Gagal menjalankan mtp-helper: ${err.message}`, 'MTP_FAILED'));
-        } else if (!Array.isArray(parsed)) {
+        } else if (parsed === null || typeof parsed !== 'object') {
           reject(new DroidBridgeError('Respons mtp-helper tidak valid.', 'MTP_FAILED'));
         } else {
           resolve(parsed);

@@ -1,4 +1,5 @@
 import type {
+  DeleteResult,
   DeviceInfo,
   FsEntriesResponse,
   FsRootsResponse,
@@ -177,6 +178,43 @@ export interface MtpEntry {
   created: number | null;
 }
 
+/** Foto/video hasil pemindaian galeri MTP; `folder` = path tampilan, mis. "Penyimpanan internal/DCIM/Camera". */
+export interface MtpMediaItem extends MtpEntry {
+  folder: string;
+}
+
+/** Potongan hasil pemindaian galeri MTP, dikirim bertahap selama pemindaian berjalan. */
+export interface MtpMediaScanProgress {
+  scanId: string;
+  items: MtpMediaItem[];
+  /** Jumlah penyimpanan di HP; 0 berarti mode USB masih "Hanya mengisi daya". Null bila belum diketahui. */
+  storages: number | null;
+  /** Folder yang sedang dibaca. */
+  folder: string | null;
+}
+
+/** Info HP yang bisa dibaca lewat MTP (properti WPD dari Windows). Versi Android tidak tersedia. */
+export interface MtpDeviceInfo {
+  name: string;
+  manufacturer: string | null;
+  model: string | null;
+  serial: string | null;
+  firmware: string | null;
+  protocol: string | null;
+  /** 0–100; null bila HP tidak melaporkannya. */
+  batteryLevel: number | null;
+  powerSource: 'battery' | 'external' | null;
+  storages: { name: string; fileSystem: string | null; capacityBytes: number | null; freeBytes: number | null }[];
+}
+
+export interface MtpBackupInput {
+  deviceId: string;
+  deviceName: string;
+  destination: string;
+  /** ID dari MEDIA_BACKUP_PRESETS. */
+  presets: string[];
+}
+
 export interface MtpImportInput {
   deviceId: string;
   deviceName: string;
@@ -203,10 +241,12 @@ export interface DesktopApi {
     sync(deviceId: string): Promise<{ total: number }>;
     query(input: MediaQueryInput): Promise<MediaQueryResult>;
     preparePreview(deviceId: string, mediaId: string): Promise<PreviewResult>;
+    delete(deviceId: string, mediaIds: string[]): Promise<DeleteResult>;
   };
   fs: {
     roots(deviceId: string): Promise<FsRootsResponse>;
     entries(deviceId: string, rootId: string, parentId?: string): Promise<FsEntriesResponse>;
+    delete(deviceId: string, rootId: string, docIds: string[]): Promise<DeleteResult>;
   };
   transfers: {
     import(input: ImportInput): Promise<{ jobId: string }>;
@@ -249,8 +289,17 @@ export interface DesktopApi {
     /** Salin file ke cache sementara agar bisa ditampilkan penuh (gambar/video). */
     preview(id: string, name: string, size: number | null): Promise<PreviewResult>;
     cancel(jobId: string): Promise<void>;
+    /** Pindai foto & video (DCIM, Pictures, Movies); hasil dikirim bertahap lewat onMtpMediaScan. */
+    scanMedia(scanId: string, deviceId: string): Promise<{ total: number; storages: number }>;
+    cancelScan(scanId: string): Promise<void>;
+    info(deviceId: string): Promise<MtpDeviceInfo>;
+    /** Backup bertahap (hanya file baru/berubah); riwayat lewat backup.history(deviceId), batal lewat backup.cancel. */
+    startBackup(input: MtpBackupInput): Promise<{ jobId: string }>;
+    /** Hapus file/folder di HP lewat Windows Shell (IFileOperation). */
+    delete(ids: string[]): Promise<DeleteResult>;
   };
   onMtpDevices(cb: (devices: MtpDevice[]) => void): () => void;
+  onMtpMediaScan(cb: (progress: MtpMediaScanProgress) => void): () => void;
   onDevicesDiscovered(cb: (devices: DiscoveredDevice[]) => void): () => void;
   onUsbStatus(cb: (statuses: UsbDeviceStatus[]) => void): () => void;
   onDeviceStatus(cb: (device: PairedDevice) => void): () => void;
@@ -268,8 +317,10 @@ export const IPC_INVOKE = {
   mediaSync: 'media:sync',
   mediaQuery: 'media:query',
   mediaPreparePreview: 'media:preparePreview',
+  mediaDelete: 'media:delete',
   fsRoots: 'fs:roots',
   fsEntries: 'fs:entries',
+  fsDelete: 'fs:delete',
   transfersImport: 'transfers:import',
   transfersCancel: 'transfers:cancel',
   transfersListActive: 'transfers:listActive',
@@ -291,11 +342,17 @@ export const IPC_INVOKE = {
   mtpThumbnail: 'mtp:thumbnail',
   mtpCancelThumbnails: 'mtp:cancelThumbnails',
   mtpPreview: 'mtp:preview',
+  mtpScanMedia: 'mtp:scanMedia',
+  mtpCancelScan: 'mtp:cancelScan',
+  mtpInfo: 'mtp:info',
+  mtpStartBackup: 'mtp:startBackup',
+  mtpDelete: 'mtp:delete',
 } as const;
 
 export const IPC_EVENTS = {
   windowMaximized: 'event:windowMaximized',
   mtpDevices: 'event:mtpDevices',
+  mtpMediaScan: 'event:mtpMediaScan',
   devicesDiscovered: 'event:devicesDiscovered',
   usbStatus: 'event:usbStatus',
   deviceStatus: 'event:deviceStatus',

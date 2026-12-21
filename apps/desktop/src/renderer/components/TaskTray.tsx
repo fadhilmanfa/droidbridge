@@ -76,6 +76,11 @@ export function TaskTray() {
               )}
             </div>
           </div>
+          {task.note && (
+            <p className="mt-0.5 truncate text-[11px] text-zinc-600" title={task.note}>
+              {task.note}
+            </p>
+          )}
           <div className="relative mt-2 h-[3px] w-full overflow-hidden rounded-full bg-white/[0.06] indeterminate-bar" />
         </div>
         </PresenceItem>

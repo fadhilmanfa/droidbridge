@@ -19,6 +19,7 @@ import {
   Package,
   RefreshCw,
   Table2,
+  Trash2,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -27,7 +28,9 @@ import { api } from '../lib/api';
 import { cleanError, clsx, formatBytes, formatDateTime } from '../lib/format';
 import { useAppStore } from '../store';
 import { MediaViewer } from '../components/MediaViewer';
-import { Button, Checkbox, EmptyState, Modal, PageHeader, Spinner, Tooltip } from '../components/ui';
+import { ChargingOnlyNotice, EntryThumb, SlowModeNotice, forgetThumbs, mediaItemFor, thumbCache, thumbKey } from '../components/MtpShared';
+import { Button, Checkbox, ConfirmDialog, EmptyState, Modal, PageHeader, Spinner, Tooltip } from '../components/ui';
+import usbTransferModeImage from '../assets/usb-transfer-mode.png';
 
 const CANCELLED_MESSAGE = 'Pembacaan dibatalkan.';
 
@@ -185,67 +188,6 @@ function isVisualMedia(entry: MtpEntry): boolean {
   return kind === 'image' || kind === 'video';
 }
 
-// Hasil thumbnail disimpan selama aplikasi hidup: string = data URL, null = file tidak punya thumbnail.
-const thumbCache = new Map<string, string | null>();
-
-/** Thumbnail yang diminta saat kartu mulai terlihat; sebelum siap (atau bila tidak ada) tampil ikon jenis file. */
-function EntryThumb({ entry, className, fallback }: { entry: MtpEntry; className: string; fallback: ReactNode }) {
-  const key = `${entry.id}|${entry.modified ?? 0}`;
-  const ref = useRef<HTMLDivElement>(null);
-  const [src, setSrc] = useState<string | null | undefined>(thumbCache.get(key));
-
-  useEffect(() => {
-    if (src !== undefined) return;
-    const el = ref.current;
-    if (!el) return;
-    let cancelled = false;
-    const observer = new IntersectionObserver((hits) => {
-      if (!hits.some((hit) => hit.isIntersecting)) return;
-      observer.disconnect();
-      api.mtp
-        .thumbnail(entry.id, entry.modified)
-        .then((result) => {
-          thumbCache.set(key, result);
-          if (!cancelled) setSrc(result);
-        })
-        .catch(() => undefined); // dibatalkan (pindah folder): tidak disimpan, dicoba lagi saat terlihat lagi
-    });
-    observer.observe(el);
-    return () => {
-      cancelled = true;
-      observer.disconnect();
-    };
-  }, [entry.id, entry.modified, key, src]);
-
-  return (
-    <div
-      ref={ref}
-      data-media-id={entry.id}
-      className={clsx('relative flex items-center justify-center overflow-hidden', className)}
-    >
-      {src ? <img src={src} alt="" draggable={false} className="h-full w-full animate-fade-in object-cover" /> : fallback}
-    </div>
-  );
-}
-
-function mediaItemFor(entry: MtpEntry, folderPath: string): MediaItem {
-  const kind = fileKind(entry.name);
-  return {
-    id: entry.id,
-    kind: kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image',
-    displayName: entry.name,
-    relativePath: folderPath,
-    bucketName: 'Penyimpanan HP',
-    mimeType: '',
-    sizeBytes: entry.size ?? 0,
-    dateModified: entry.modified ?? 0,
-    dateTaken: null,
-    width: null,
-    height: null,
-    durationMs: null,
-  };
-}
-
 /** Warna kartu mengikuti jenis file (satu warna untuk seluruh kartu). */
 function entryTone(entry: MtpEntry): string {
   if (entry.isFolder) return FOLDER_TONE;
@@ -259,76 +201,8 @@ interface Crumb {
   name: string;
 }
 
-const USB_DEBUG_STEPS: { title: string; detail: string }[] = [
-  {
-    title: 'Aktifkan Opsi developer',
-    detail: 'Buka Setelan → Tentang ponsel, lalu ketuk "Nomor build" (di HP Xiaomi: "Versi OS") 7 kali.',
-  },
-  { title: 'Nyalakan USB debugging', detail: 'Buka Setelan → Setelan tambahan → Opsi developer, lalu nyalakan "USB debugging".' },
-  { title: 'Izinkan komputer ini', detail: 'Colok ulang kabel, lalu ketuk "Izinkan" pada prompt "Izinkan USB debugging?" di HP.' },
-  { title: 'Buka DroidBridge di HP', detail: 'Aplikasi di komputer otomatis pindah ke mode cepat beserta Galeri, Info, dan Backup.' },
-];
-
-/** Panduan mengaktifkan USB debugging, ditampilkan sebagai modal. */
-function UsbDebugGuide({ open, onClose }: { open: boolean; onClose: () => void }) {
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Aktifkan mode cepat"
-      subtitle="Sekali saja, sekitar satu menit"
-      maxWidth="max-w-md"
-    >
-      <div className="px-6 pb-6 pt-2">
-        <ol className="space-y-4">
-          {USB_DEBUG_STEPS.map((step, index) => (
-            <li key={step.title} className="flex gap-3">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[11px] font-semibold tabular-nums text-zinc-300 ring-1 ring-white/[0.08]">
-                {index + 1}
-              </span>
-              <div className="min-w-0 pt-0.5">
-                <p className="text-[13px] font-medium text-zinc-100">{step.title}</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">{step.detail}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-        <div className="mt-6 flex justify-end">
-          <Button variant="primary" onClick={onClose}>
-            Mengerti
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-/** Pemberitahuan mode lambat: ringkas satu baris, panduan lengkap lewat modal. */
-function SlowModeNotice() {
-  const [guideOpen, setGuideOpen] = useState(false);
-  return (
-    <>
-      {/* Seluruh kotak bisa diklik untuk membuka panduan mengaktifkan USB debugging. */}
-      <button
-        type="button"
-        onClick={() => setGuideOpen(true)}
-        className="group flex w-full items-center gap-3 rounded-xl bg-white/[0.025] py-2.5 pl-4 pr-3 text-left ring-1 ring-white/[0.06] transition-colors hover:bg-white/[0.045]"
-      >
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-400/10">
-          <CircleAlert className="h-3.5 w-3.5 text-amber-400" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-medium text-zinc-100">Mode lambat</span>
-          <span className="block truncate text-xs text-zinc-500">
-            USB debugging belum aktif transfer lebih lambat.
-          </span>
-        </span>
-        <ChevronRight className="h-4 w-4 shrink-0 text-zinc-600 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-400" />
-      </button>
-      <UsbDebugGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
-    </>
-  );
-}
+/** Selama mode cas, isi root dicek ulang diam-diam sampai penyimpanan HP muncul. */
+const CHARGING_RECHECK_MS = 3_000;
 
 export function MtpScreen({ device }: { device: MtpDevice }) {
   const pushToast = useAppStore((state) => state.pushToast);
@@ -338,10 +212,13 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
 
   const [path, setPath] = useState<Crumb[]>([{ id: device.id, name: device.name }]);
   const [entries, setEntries] = useState<MtpEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  // true sejak awal agar root yang belum dibaca tidak sempat dianggap mode cas.
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
   const [sort, setSort] = useState<SortState>(loadSort);
   const [sortOpen, setSortOpen] = useState(false);
@@ -396,6 +273,38 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
 
   useEffect(() => () => endTask('mtp-list'), [endTask]);
 
+  // HP terbaca tapi root tanpa penyimpanan = mode USB "Hanya mengisi daya".
+  // Selama root dibaca ulang, status cas terakhir (juga dari layar Galeri) dipakai agar tampilan tidak berkedip.
+  const knownChargingOnly = useAppStore((state) => state.mtpChargingOnly);
+  const setMtpChargingOnly = useAppStore((state) => state.setMtpChargingOnly);
+  const rootChecked = path.length === 1 && !loading && !error;
+  const chargingOnly =
+    path.length === 1 && !error && entries.length === 0 && (rootChecked || knownChargingOnly);
+  useEffect(() => {
+    if (rootChecked) setMtpChargingOnly(entries.length === 0);
+  }, [rootChecked, entries.length, setMtpChargingOnly]);
+
+  // Begitu user memilih "Transfer file" di HP, penyimpanan langsung tampil tanpa perlu muat ulang.
+  useEffect(() => {
+    if (!chargingOnly) return;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      const seq = requestSeq.current;
+      api.mtp
+        .list(device.id)
+        .then((list) => {
+          if (list.length > 0 && requestSeq.current === seq) setEntries(list);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          busy = false;
+        });
+    }, CHARGING_RECHECK_MS);
+    return () => clearInterval(timer);
+  }, [chargingOnly, device.id]);
+
   const sortedEntries = useMemo(() => [...entries].sort((a, b) => compareEntries(a, b, sort)), [entries, sort]);
   const selectedEntries = useMemo(() => entries.filter((e) => selected.has(e.id)), [entries, selected]);
   const allSelected = entries.length > 0 && selected.size === entries.length;
@@ -447,6 +356,11 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
     changeSort(sort.key === key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' });
 
   const openEntry = (entry: MtpEntry) => {
+    // Mode pilih: klik di mana pun pada kartu/baris men-toggle pilihan, bukan membuka folder/pratinjau.
+    if (selected.size > 0) {
+      toggle(entry.id, !selected.has(entry.id));
+      return;
+    }
     if (entry.isFolder) setPath([...path, { id: entry.id, name: entry.name }]);
     else if (isVisualMedia(entry)) {
       // gambar/video: tampil layar penuh, terbang dari thumbnail yang diklik
@@ -514,26 +428,54 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
     }
   };
 
+  const confirmDelete = async () => {
+    if (!deleteIds || deleteIds.length === 0) return;
+    setDeleting(true);
+    try {
+      const res = await api.mtp.delete(deleteIds);
+      const deleted = new Set(res.deleted);
+      if (res.deleted.length > 0) {
+        setEntries((prev) => prev.filter((entry) => !deleted.has(entry.id)));
+        forgetThumbs(res.deleted);
+        setViewing((current) => (current && deleted.has(current.id) ? null : current));
+        setSelected((prev) => new Set([...prev].filter((id) => !deleted.has(id))));
+      }
+      if (res.failed.length === 0) {
+        pushToast('success', `${res.deleted.length} item dihapus dari HP.`);
+      } else if (res.deleted.length > 0) {
+        pushToast('error', `${res.deleted.length} item dihapus, ${res.failed.length} gagal: ${res.failed[0]?.message ?? ''}`);
+      } else {
+        pushToast('error', res.failed[0]?.message ?? 'Gagal menghapus item.');
+      }
+      setDeleteIds(null);
+    } catch (err) {
+      pushToast('error', cleanError(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="flex h-full flex-col px-8 pt-8">
       <PageHeader
         title="File"
         description={device.name}
         actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={loading}
-            onClick={() => void load(current)}
-            icon={<RefreshCw className="h-3.5 w-3.5" />}
-          >
-            Muat ulang
-          </Button>
+          <Tooltip content="Muat ulang" side="bottom">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Muat ulang"
+              loading={loading}
+              onClick={() => void load(current)}
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+            />
+          </Tooltip>
         }
       />
 
       <div className="mt-5">
-        <SlowModeNotice />
+        {chargingOnly ? <ChargingOnlyNotice /> : <SlowModeNotice />}
       </div>
 
       <div className="mt-5 flex min-h-8 items-center justify-between gap-3">
@@ -568,6 +510,13 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
             <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())} icon={<X className="h-3.5 w-3.5" />}>
               Batal
             </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              aria-label="Hapus item terpilih"
+              onClick={() => setDeleteIds([...selected])}
+              icon={<Trash2 className="h-3.5 w-3.5" />}
+            />
             <Button
               variant="primary"
               size="sm"
@@ -672,9 +621,9 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
         </div>
       </div>
 
-      <div className="mt-2 min-h-0 flex-1 overflow-y-auto pb-6">
+      <div className={clsx('mt-2 min-h-0 flex-1 pb-6', chargingOnly ? 'overflow-hidden' : 'overflow-y-auto')}>
         {/* Saat memuat, isi lama disembunyikan agar tidak ada yang diklik selagi folder berpindah. */}
-        {loading && (
+        {loading && !chargingOnly && (
           <div className="flex min-h-full animate-fade-in flex-col items-center justify-center gap-3 py-16" role="status">
             <Spinner className="h-6 w-6" />
             <p className="text-xs text-zinc-500">Membaca isi folder...</p>
@@ -697,16 +646,20 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
             }
           />
         )}
-        {!loading && !error && entries.length === 0 && (
+        {chargingOnly && (
+          <EmptyState
+            className="min-h-full py-6"
+            icon={<img src={usbTransferModeImage} alt="Pengaturan USB di HP: pilih Transfer file" className="h-40 w-auto max-w-full object-contain" />}
+            title="Menunggu mode Transfer file"
+            description='HP sedang dalam mode mengisi daya. Pilih "Transfer file" di notifikasi USB HP; file akan muncul otomatis.'
+          />
+        )}
+        {!loading && !error && entries.length === 0 && !chargingOnly && (
           <EmptyState
             className="min-h-full"
             icon={<FolderOpen className="h-6 w-6" />}
             title="Folder kosong"
-            description={
-              path.length === 1
-                ? 'Tidak ada penyimpanan yang terbaca. Buka kunci layar HP dan pilih mode USB "Transfer file".'
-                : 'Tidak ada file atau subfolder di sini.'
-            }
+            description="Tidak ada file atau subfolder di sini."
           />
         )}
         {!loading && entries.length > 0 && viewMode === 'list' && (
@@ -823,16 +776,30 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
       {viewing && (
         <MediaViewer
           key={viewing.id}
-          item={mediaItemFor(viewing, path.map((crumb) => crumb.name).join(' / '))}
+          item={mediaItemFor(
+            viewing,
+            path.map((crumb) => crumb.name).join(' / '),
+            fileKind(viewing.name) === 'video' ? 'video' : 'image',
+          )}
           origin={viewingOrigin}
-          thumbSrc={thumbCache.get(`${viewing.id}|${viewing.modified ?? 0}`) ?? null}
+          thumbSrc={thumbCache.get(thumbKey(viewing)) ?? null}
           preview={preview}
           loading={previewLoading}
           error={previewError}
           onClose={() => setViewing(null)}
           onDownload={() => void downloadViewing(viewing)}
+          onDelete={() => setDeleteIds([viewing.id])}
         />
       )}
+
+      <ConfirmDialog
+        open={deleteIds !== null}
+        title={deleteIds && deleteIds.length > 1 ? `Hapus ${deleteIds.length} item?` : 'Hapus item ini?'}
+        description={`Item (termasuk folder beserta isinya) akan dihapus permanen dari ${device.name}. Tindakan ini tidak bisa dibatalkan.`}
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onClose={() => setDeleteIds(null)}
+      />
     </div>
   );
 }

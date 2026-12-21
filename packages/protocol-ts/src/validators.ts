@@ -90,3 +90,13 @@ export const FsEntrySchema = z.object({
 export const FsEntriesResponseSchema = z.object({
   entries: z.array(FsEntrySchema),
 });
+
+export const DeleteFailureSchema = z.object({
+  id: z.string(),
+  message: z.string(),
+});
+
+export const DeleteResultSchema = z.object({
+  deleted: z.array(z.string()),
+  failed: z.array(DeleteFailureSchema),
+});
