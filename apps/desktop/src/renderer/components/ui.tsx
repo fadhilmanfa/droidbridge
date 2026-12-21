@@ -338,6 +338,70 @@ export function StatusDot({
   );
 }
 
+/**
+ * Tooltip buatan sendiri (pengganti tooltip bawaan OS dari atribut `title`).
+ * Dirender lewat portal dengan posisi fixed, jadi tidak terpotong oleh container yang di-scroll.
+ */
+export function Tooltip({
+  content,
+  side = 'bottom',
+  children,
+  className,
+}: {
+  content: ReactNode;
+  side?: 'top' | 'bottom';
+  children: ReactNode;
+  className?: string;
+}) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const show = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      const rect = anchor.current?.getBoundingClientRect();
+      if (!rect) return;
+      setPos({ x: rect.left + rect.width / 2, y: side === 'top' ? rect.top - 8 : rect.bottom + 8 });
+    }, 250);
+  };
+  const hide = () => {
+    if (timer.current) clearTimeout(timer.current);
+    setPos(null);
+  };
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  return (
+    <span
+      ref={anchor}
+      className={clsx('inline-flex', className)}
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+    >
+      {children}
+      {pos &&
+        createPortal(
+          <div
+            role="tooltip"
+            className="pointer-events-none fixed z-[100] max-w-[240px] rounded-md bg-[#1c1c1f] px-2.5 py-1.5 text-[11px] leading-snug text-zinc-200 shadow-lg shadow-black/40 ring-1 ring-white/[0.08] animate-fade-in"
+            style={{
+              left: Math.max(8, Math.min(pos.x, window.innerWidth - 8)),
+              top: pos.y,
+              transform: side === 'top' ? 'translate(-50%, -100%)' : 'translateX(-50%)',
+            }}
+          >
+            {content}
+          </div>,
+          document.body,
+        )}
+    </span>
+  );
+}
+
 export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={clsx('animate-spin text-zinc-500', className ?? 'h-5 w-5')} />;
 }
