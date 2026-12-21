@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Music, X } from 'lucide-react';
+import { Download, Music, Trash2, X } from 'lucide-react';
 import type { MediaItem, PreviewResult } from '@droidbridge/protocol';
 import { clsx, formatBytes, formatDateTime, formatDuration } from '../lib/format';
 import { Button, Spinner } from './ui';
@@ -82,6 +82,7 @@ export function MediaViewer({
   error,
   onClose,
   onDownload,
+  onDelete,
 }: {
   item: MediaItem;
   origin: DOMRect | null;
@@ -91,6 +92,7 @@ export function MediaViewer({
   error: string | null;
   onClose: () => void;
   onDownload: () => void;
+  onDelete?: () => void;
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
@@ -331,6 +333,11 @@ export function MediaViewer({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {onDelete && (
+              <Button variant="danger" size="sm" onClick={onDelete} icon={<Trash2 className="h-3.5 w-3.5" />}>
+                Hapus
+              </Button>
+            )}
             <Button variant="primary" size="sm" onClick={onDownload} icon={<Download className="h-3.5 w-3.5" />}>
               Simpan ke PC
             </Button>

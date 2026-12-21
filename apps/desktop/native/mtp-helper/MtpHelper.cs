@@ -11,6 +11,7 @@
 //                                               (tanpa daftar folder: galeri DCIM/Pictures/Movies, foto & video;
 //                                                dengan daftar folder: backup, foto/video/audio)
 //   mtp-helper info <id perangkat>          -> { name, manufacturer, model, serial, firmware, protocol, batteryLevel, powerSource, storages }
+//   mtp-helper delete-batch                  -> baris JSON: done/fileError per id dari stdin, lalu allDone
 // Kesalahan: { "type": "error", "message" } di stdout dengan exit code 1.
 
 using System;
@@ -88,6 +89,32 @@ namespace DroidBridge.Mtp
         [PreserveSig] int GetImage(NativeSize size, int flags, out IntPtr phbm);
     }
 
+    // Shell file operation: menghapus item MTP sama seperti tombol Delete di Explorer.
+    [ComImport, Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFileOperation
+    {
+        [PreserveSig] int Advise(IntPtr pfops, out uint pdwCookie);
+        [PreserveSig] int Unadvise(uint dwCookie);
+        [PreserveSig] int SetOperationFlags(uint dwOperationFlags);
+        [PreserveSig] int SetProgressMessage([MarshalAs(UnmanagedType.LPWStr)] string pszMessage);
+        [PreserveSig] int SetProgressDialog(IntPtr popd);
+        [PreserveSig] int SetProperties(IntPtr pproparray);
+        [PreserveSig] int SetOwnerWindow(IntPtr hwndOwner);
+        [PreserveSig] int ApplyPropertiesToItem(IShellItem psiItem);
+        [PreserveSig] int ApplyPropertiesToItems(IntPtr punkItems);
+        [PreserveSig] int RenameItem(IShellItem psiItem, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName, IntPtr pfopsItem);
+        [PreserveSig] int RenameItems(IntPtr pUnkItems, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName);
+        [PreserveSig] int MoveItem(IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName, IntPtr pfopsItem);
+        [PreserveSig] int MoveItems(IntPtr punkItems, IShellItem psiDestinationFolder);
+        [PreserveSig] int CopyItem(IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string pszCopyName, IntPtr pfopsItem);
+        [PreserveSig] int CopyItems(IntPtr punkItems, IShellItem psiDestinationFolder);
+        [PreserveSig] int DeleteItem(IShellItem psiItem, IntPtr pfopsItem);
+        [PreserveSig] int DeleteItems(IntPtr punkItems);
+        [PreserveSig] int NewItem(IShellItem psiDestinationFolder, uint dwFileAttributes, [MarshalAs(UnmanagedType.LPWStr)] string pszName, [MarshalAs(UnmanagedType.LPWStr)] string pszTemplateName, IntPtr pfopsItem);
+        [PreserveSig] int PerformOperations();
+        [PreserveSig] int GetAnyOperationsAborted(out int pfAnyOperationsAborted);
+    }
+
     static class Native
     {
         [DllImport("gdi32.dll")]
@@ -111,6 +138,9 @@ namespace DroidBridge.Mtp
         static Guid IID_IStream = new Guid("0000000c-0000-0000-C000-000000000046");
         static Guid BHID_EnumItems = new Guid("94f60519-2850-4924-aa5a-d15e84868039");
         static Guid BHID_Stream = new Guid("1cebb3ab-7c10-499a-a417-92ca16c4cb83");
+        static Guid ClsidFileOperation = new Guid("3ad05575-8857-4850-9277-11b85bdb8e09");
+        // FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI
+        const uint FileOperationFlags = 0x0004 | 0x0010 | 0x0200 | 0x0400;
         static PropertyKey PKEY_Size = new PropertyKey(new Guid("B725F130-47EF-101A-A5F1-02608C9EEBAC"), 12);
         // Nama file lengkap dengan ekstensi; nama tampilan bisa tanpa ekstensi bila Explorer menyembunyikannya.
         static PropertyKey PKEY_FileName = new PropertyKey(new Guid("41CF5AE0-F75A-4806-BD87-59C7D9248EB9"), 100);
@@ -128,10 +158,11 @@ namespace DroidBridge.Mtp
                 if (args.Length == 3 && args[0] == "copy") { Copy(Resolve(args[1]), args[2], -1); return 0; }
                 if (args.Length == 1 && args[0] == "copy-batch") { CopyBatch(); return 0; }
                 if (args.Length == 1 && args[0] == "thumbs") { Thumbs(); return 0; }
+                if (args.Length == 1 && args[0] == "delete-batch") { DeleteBatch(); return 0; }
                 if (args.Length == 2 && args[0] == "media") { Media(args[1], MediaRoots, MediaExtensions); return 0; }
                 if (args.Length == 3 && args[0] == "media") { Media(args[1], args[2].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), BackupExtensions); return 0; }
                 if (args.Length == 2 && args[0] == "info") { Info(args[1]); return 0; }
-                Fail("Perintah tidak dikenal. Pakai: devices | list <id> | copy <id> <tujuan> | copy-batch | thumbs | media <id>");
+                Fail("Perintah tidak dikenal. Pakai: devices | list <id> | copy <id> <tujuan> | copy-batch | delete-batch | thumbs | media <id> | info <id>");
                 return 2;
             }
             catch (Exception ex)
@@ -425,6 +456,55 @@ namespace DroidBridge.Mtp
                 Console.WriteLine("{\"type\":\"thumb\",\"token\":" + Json(token) + ",\"ok\":" + (ok ? "true" : "false") +
                     (message != null ? ",\"message\":" + Json(message) : "") + "}");
             }
+        }
+
+        /**
+         * Hapus banyak item dalam satu proses. Tiap baris stdin: "<id>"; hasil per item:
+         * {"type":"done","index":N} atau {"type":"fileError","index":N,"message":...}, lalu allDone.
+         */
+        static void DeleteBatch()
+        {
+            Console.InputEncoding = new UTF8Encoding(false);
+            string line;
+            int index = 0;
+            while ((line = Console.In.ReadLine()) != null)
+            {
+                if (line.Length == 0) continue;
+                try
+                {
+                    DeleteOne(Resolve(line));
+                    Console.WriteLine("{\"type\":\"done\",\"index\":" + index + "}");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("{\"type\":\"fileError\",\"index\":" + index + ",\"message\":" + Json(ex.Message) + "}");
+                }
+                index++;
+            }
+            Console.WriteLine("{\"type\":\"allDone\"}");
+        }
+
+        static void DeleteOne(IShellItem item)
+        {
+            var op = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(ClsidFileOperation));
+            try
+            {
+                CheckHr(op.SetOperationFlags(FileOperationFlags), "Gagal menyiapkan penghapusan");
+                CheckHr(op.DeleteItem(item, IntPtr.Zero), "Gagal menghapus item");
+                CheckHr(op.PerformOperations(), "Gagal menghapus item");
+                int aborted;
+                CheckHr(op.GetAnyOperationsAborted(out aborted), "Gagal menghapus item");
+                if (aborted != 0) throw new IOException("Penghapusan dibatalkan.");
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(op);
+            }
+        }
+
+        static void CheckHr(int hr, string message)
+        {
+            if (hr != 0) throw new IOException(message + " (0x" + hr.ToString("X8") + "). Pastikan layar HP tidak terkunci.");
         }
 
         static void Copy(IShellItem item, string destination, int index)

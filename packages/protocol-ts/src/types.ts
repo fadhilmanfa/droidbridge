@@ -14,3 +14,5 @@ export type FsRoot = components['schemas']['FsRoot'];
 export type FsRootsResponse = components['schemas']['FsRootsResponse'];
 export type FsEntry = components['schemas']['FsEntry'];
 export type FsEntriesResponse = components['schemas']['FsEntriesResponse'];
+export type DeleteFailure = components['schemas']['DeleteFailure'];
+export type DeleteResult = components['schemas']['DeleteResult'];

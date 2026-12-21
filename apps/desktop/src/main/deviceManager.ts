@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   DeviceInfoSchema,
+  type DeleteResult,
   type DeviceInfo,
   type DiscoveredDevice,
   type FsEntriesResponse,
@@ -444,6 +445,54 @@ export class DeviceManager {
   async getFsEntries(deviceId: string, rootId: string, parentId?: string): Promise<FsEntriesResponse> {
     const client = await this.ensureOnlineClient(deviceId);
     return client.getFsEntries(rootId, parentId);
+  }
+
+  /** Hapus cache lokal (database + file preview) untuk media yang sudah terhapus di HP. */
+  private forgetCachedMedia(deviceId: string, ids: string[]): void {
+    if (ids.length === 0) return;
+    const deviceDir = resolveWithin(this.previewDir, deviceId);
+    for (const id of ids) {
+      const item = this.db.getMediaById(deviceId, id);
+      if (!item || !isSafeCacheKey(id)) continue;
+      const fileName = `${sanitizeSegment(id)}${extensionForMime(item.mimeType)}`;
+      try {
+        rmSync(resolveWithin(deviceDir, fileName), { force: true });
+      } catch {
+        // abaikan
+      }
+    }
+    this.db.deleteMedia(deviceId, ids);
+  }
+
+  async deleteMedia(deviceId: string, mediaIds: string[]): Promise<DeleteResult> {
+    if (mediaIds.length === 0) return { deleted: [], failed: [] };
+    const client = await this.ensureOnlineClient(deviceId);
+    try {
+      const result = await client.deleteMedia(mediaIds);
+      this.forgetCachedMedia(deviceId, result.deleted);
+      return result;
+    } catch (err) {
+      this.handleFailure(deviceId, err);
+      throw err;
+    }
+  }
+
+  async deleteFsEntries(deviceId: string, rootId: string, docIds: string[]): Promise<DeleteResult> {
+    if (docIds.length === 0) return { deleted: [], failed: [] };
+    const client = await this.ensureOnlineClient(deviceId);
+    try {
+      const result = await client.deleteFsEntries(rootId, docIds);
+      if (rootId.startsWith('media:')) {
+        const mediaIds = result.deleted
+          .filter((docId) => docId.startsWith('mf:'))
+          .map((docId) => docId.slice(3));
+        this.forgetCachedMedia(deviceId, mediaIds);
+      }
+      return result;
+    } catch (err) {
+      this.handleFailure(deviceId, err);
+      throw err;
+    }
   }
 
   async preparePreview(deviceId: string, mediaId: string): Promise<PreviewResult> {

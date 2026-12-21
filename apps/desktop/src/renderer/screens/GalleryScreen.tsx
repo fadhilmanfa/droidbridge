@@ -11,6 +11,7 @@ import {
   Music,
   RefreshCw,
   Search,
+  Trash2,
   X,
   Cable,
 } from 'lucide-react';
@@ -26,7 +27,7 @@ import {
   formatDayGroup,
 } from '../lib/format';
 import { useAppStore } from '../store';
-import { Button, Checkbox, EmptyState, PageHeader, Spinner, Tooltip } from '../components/ui';
+import { Button, Checkbox, ConfirmDialog, EmptyState, PageHeader, Spinner, Tooltip } from '../components/ui';
 import { MediaViewer } from '../components/MediaViewer';
 
 const PAGE_SIZE = 120;
@@ -193,6 +194,8 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [lightboxItem, setLightboxItem] = useState<MediaItem | null>(null);
   const [lightboxOrigin, setLightboxOrigin] = useState<DOMRect | null>(null);
@@ -536,6 +539,33 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
     }
   };
 
+  const confirmDelete = async () => {
+    if (!deleteIds || deleteIds.length === 0) return;
+    setDeleting(true);
+    try {
+      const res = await api.media.delete(device.id, deleteIds);
+      const deleted = new Set(res.deleted);
+      if (res.deleted.length > 0) {
+        setItems((prev) => prev.filter((item) => !deleted.has(item.id)));
+        setTotal((prev) => Math.max(0, prev - res.deleted.length));
+        setSelected((prev) => new Set([...prev].filter((id) => !deleted.has(id))));
+        if (lightboxItem && deleted.has(lightboxItem.id)) setLightboxItem(null);
+      }
+      if (res.failed.length === 0) {
+        pushToast('success', `${res.deleted.length} media dihapus dari HP.`);
+      } else if (res.deleted.length > 0) {
+        pushToast('error', `${res.deleted.length} media dihapus, ${res.failed.length} gagal: ${res.failed[0]?.message ?? ''}`);
+      } else {
+        pushToast('error', res.failed[0]?.message ?? 'Gagal menghapus media.');
+      }
+      setDeleteIds(null);
+    } catch (err) {
+      pushToast('error', cleanError(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -849,6 +879,14 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
             <Button variant="outline" size="sm" className="ml-2" onClick={() => setSelected(new Set())}>
               Batal
             </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => setDeleteIds([...selected])}
+              icon={<Trash2 className="h-3.5 w-3.5" />}
+            >
+              Hapus
+            </Button>
             <Button variant="primary" size="sm" loading={importing} onClick={() => void handleImportSelected()} icon={<Download className="h-3.5 w-3.5" />}>
               Simpan ke PC
             </Button>
@@ -867,9 +905,18 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
           error={previewError}
           onClose={() => setLightboxItem(null)}
           onDownload={() => void downloadSingle(lightboxItem)}
+          onDelete={() => setDeleteIds([lightboxItem.id])}
         />
       )}
 
+      <ConfirmDialog
+        open={deleteIds !== null}
+        title={deleteIds && deleteIds.length > 1 ? `Hapus ${deleteIds.length} media?` : 'Hapus media ini?'}
+        description={`Media akan dihapus permanen dari ${device.name}. Tindakan ini tidak bisa dibatalkan.`}
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onClose={() => setDeleteIds(null)}
+      />
     </div>
   );
 }

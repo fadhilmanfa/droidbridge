@@ -505,6 +505,51 @@ export function Modal({
   );
 }
 
+/** Dialog konfirmasi aksi berbahaya (mis. hapus permanen). */
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel = 'Hapus',
+  cancelLabel = 'Batal',
+  loading = false,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  description?: ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  loading?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={() => {
+        if (!loading) onClose();
+      }}
+      title={title}
+      maxWidth="max-w-sm"
+      closable={!loading}
+    >
+      <div className="px-6 pb-6 pt-2">
+        {description && <p className="text-[13px] leading-relaxed text-zinc-400">{description}</p>}
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose} disabled={loading}>
+            {cancelLabel}
+          </Button>
+          <Button variant="danger" onClick={onConfirm} loading={loading}>
+            {confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function EmptyState({
   icon,
   title,

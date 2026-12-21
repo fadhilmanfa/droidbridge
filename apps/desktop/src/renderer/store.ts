@@ -89,6 +89,8 @@ interface AppState {
   /** Pindai ulang galeri HP lewat MTP (pemindaian lama untuk HP ini dibatalkan). */
   scanMtpGallery: (device: MtpDevice, options?: { silent?: boolean }) => Promise<void>;
   cancelMtpGalleryScan: () => void;
+  /** Buang item galeri MTP yang sudah dihapus dari HP. */
+  removeMtpGalleryItems: (ids: string[]) => void;
   setActiveTab: (tab: TabId) => void;
   setTransferCenterOpen: (open: boolean) => void;
   upsertTransfer: (progress: TransferProgress) => void;
@@ -293,6 +295,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().endTask('mtp-gallery');
   },
 
+  removeMtpGalleryItems: (ids) => {
+    if (ids.length === 0) return;
+    const removed = new Set(ids);
+    set((state) => ({
+      mtpGallery: {
+        ...state.mtpGallery,
+        items: state.mtpGallery.items.filter((item) => !removed.has(item.id)),
+      },
+    }));
+  },
   setActiveTab: (activeTab) => set({ activeTab }),
   setTransferCenterOpen: (transferCenterOpen) => set({ transferCenterOpen }),
 

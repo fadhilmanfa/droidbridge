@@ -42,10 +42,12 @@ const api: DesktopApi = {
     sync: (deviceId) => ipcRenderer.invoke('media:sync', { deviceId }),
     query: (input) => ipcRenderer.invoke('media:query', input),
     preparePreview: (deviceId, mediaId) => ipcRenderer.invoke('media:preparePreview', { deviceId, mediaId }),
+    delete: (deviceId, mediaIds) => ipcRenderer.invoke('media:delete', { deviceId, mediaIds }),
   },
   fs: {
     roots: (deviceId) => ipcRenderer.invoke('fs:roots', { deviceId }),
     entries: (deviceId, rootId, parentId) => ipcRenderer.invoke('fs:entries', { deviceId, rootId, parentId }),
+    delete: (deviceId, rootId, docIds) => ipcRenderer.invoke('fs:delete', { deviceId, rootId, docIds }),
   },
   transfers: {
     import: (input) => ipcRenderer.invoke('transfers:import', input),
@@ -86,6 +88,7 @@ const api: DesktopApi = {
     cancelScan: (scanId) => ipcRenderer.invoke('mtp:cancelScan', { scanId }),
     info: (deviceId) => ipcRenderer.invoke('mtp:info', { deviceId }),
     startBackup: (input) => ipcRenderer.invoke('mtp:startBackup', input),
+    delete: (ids) => ipcRenderer.invoke('mtp:delete', { ids }),
   },
   onMtpDevices: (cb) => subscribe<MtpDevice[]>('event:mtpDevices', cb),
   onMtpMediaScan: (cb) => subscribe<MtpMediaScanProgress>('event:mtpMediaScan', cb),

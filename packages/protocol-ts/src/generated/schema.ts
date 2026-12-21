@@ -289,6 +289,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hapus media (foto, video, audio) dari perangkat */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MediaDeleteRequest"];
+                };
+            };
+            responses: {
+                /** @description Hasil penghapusan per item */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeleteResult"];
+                    };
+                };
+                /** @description Request tidak valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fs/roots": {
         parameters: {
             query?: never;
@@ -476,6 +526,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fs/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hapus file dari folder SAF atau root media virtual */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["FsDeleteRequest"];
+                };
+            };
+            responses: {
+                /** @description Hasil penghapusan per item */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeleteResult"];
+                    };
+                };
+                /** @description Request tidak valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -566,6 +667,21 @@ export interface components {
         };
         FsEntriesResponse: {
             entries: components["schemas"]["FsEntry"][];
+        };
+        DeleteFailure: {
+            id: string;
+            message: string;
+        };
+        DeleteResult: {
+            deleted: string[];
+            failed: components["schemas"]["DeleteFailure"][];
+        };
+        MediaDeleteRequest: {
+            ids: string[];
+        };
+        FsDeleteRequest: {
+            rootId: string;
+            docIds: string[];
         };
     };
     responses: {

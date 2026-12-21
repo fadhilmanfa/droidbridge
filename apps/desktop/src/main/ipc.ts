@@ -53,6 +53,17 @@ const fsEntriesSchema = z.object({
   parentId: z.string().optional(),
 });
 
+const mediaDeleteSchema = z.object({
+  deviceId: z.string().min(1),
+  mediaIds: z.array(z.string().min(1)).min(1).max(10_000),
+});
+
+const fsDeleteSchema = z.object({
+  deviceId: z.string().min(1),
+  rootId: z.string().min(1),
+  docIds: z.array(z.string().min(1)).min(1).max(10_000),
+});
+
 const importSchema = z
   .object({
     deviceId: z.string().min(1),
@@ -130,9 +141,15 @@ export function registerIpc(deps: IpcDependencies): void {
   handle(IPC_INVOKE.mediaPreparePreview, previewSchema, (input) =>
     devices.preparePreview(input.deviceId, input.mediaId),
   );
+  handle(IPC_INVOKE.mediaDelete, mediaDeleteSchema, (input) =>
+    devices.deleteMedia(input.deviceId, input.mediaIds),
+  );
   handle(IPC_INVOKE.fsRoots, deviceIdObject, (input) => devices.getFsRoots(input.deviceId));
   handle(IPC_INVOKE.fsEntries, fsEntriesSchema, (input) =>
     devices.getFsEntries(input.deviceId, input.rootId, input.parentId),
+  );
+  handle(IPC_INVOKE.fsDelete, fsDeleteSchema, (input) =>
+    devices.deleteFsEntries(input.deviceId, input.rootId, input.docIds),
   );
 
   handle(IPC_INVOKE.transfersImport, importSchema, (input) => transfers.importItems(input));
@@ -227,6 +244,11 @@ export function registerIpc(deps: IpcDependencies): void {
     deps.mtp.cancel(input.jobId);
     return { ok: true };
   });
+  handle(
+    IPC_INVOKE.mtpDelete,
+    z.object({ ids: z.array(z.string().min(1)).min(1).max(10_000) }),
+    (input) => deps.mtp.deleteItems(input.ids),
+  );
 
   handle(IPC_INVOKE.shellOpenPath, openPathSchema, async (input) => {
     const err = await shell.openPath(input.path);

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -117,12 +118,31 @@ private fun requiredPermissions(): Array<String> {
         list += Manifest.permission.POST_NOTIFICATIONS
     } else {
         list += Manifest.permission.READ_EXTERNAL_STORAGE
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+            list += Manifest.permission.WRITE_EXTERNAL_STORAGE
+        }
     }
     return list.toTypedArray()
 }
 
 private fun hasPermissions(context: Context): Boolean =
     requiredPermissions().all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+
+private fun hasDeleteAccess(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return Environment.isExternalStorageManager()
+    return ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+}
+
+private fun openAllFilesSettings(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    val intent = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        Uri.parse("package:${context.packageName}"),
+    )
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+    }
+}
 
 @Composable
 private fun DroidBridgeApp() {
@@ -141,10 +161,12 @@ private fun DroidBridgeApp() {
     var refreshTick by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var permissionsOk by remember { mutableStateOf(hasPermissions(context)) }
+    var deleteAccess by remember { mutableStateOf(hasDeleteAccess(context)) }
     var message by remember { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permissionsOk = hasPermissions(context)
+        deleteAccess = hasDeleteAccess(context)
         refreshTick++
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
@@ -164,6 +186,7 @@ private fun DroidBridgeApp() {
         clients = graph.pairingStore.listClients()
         safRoots = graph.safRepository.listRoots()
         permissionsOk = hasPermissions(context)
+        deleteAccess = hasDeleteAccess(context)
     }
 
     LaunchedEffect(Unit) {
@@ -175,6 +198,7 @@ private fun DroidBridgeApp() {
             now = System.currentTimeMillis()
             // Komputer bisa tersambung kapan saja (klik OK di PC): segarkan daftarnya.
             clients = graph.pairingStore.listClients()
+            deleteAccess = hasDeleteAccess(context)
         }
     }
 
@@ -232,6 +256,27 @@ private fun DroidBridgeApp() {
                     onClick = { permissionLauncher.launch(requiredPermissions()) },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 ) { Text("Izinkan akses") }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !deleteAccess) {
+            AppCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFFBBF24))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Izin hapus file", fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Aktifkan \"Akses semua file\" agar foto & file di HP bisa dihapus dari aplikasi komputer.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = { openAllFilesSettings(context) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Buka pengaturan akses file")
+                }
             }
             Spacer(Modifier.height(12.dp))
         }

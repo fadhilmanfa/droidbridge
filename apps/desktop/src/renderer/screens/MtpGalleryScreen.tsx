@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, ChevronDown, Download, Film, Image as ImageIcon, LayoutGrid, List, RefreshCw, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Download, Film, Image as ImageIcon, LayoutGrid, List, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { MtpDevice, MtpMediaItem, PreviewResult } from '@droidbridge/protocol';
 import { api } from '../lib/api';
 import { cleanError, clsx, dayKey, formatBytes, formatDateTime, formatDayGroup } from '../lib/format';
 import { useAppStore } from '../store';
-import { Button, Checkbox, EmptyState, PageHeader, Spinner, Tooltip } from '../components/ui';
+import { Button, Checkbox, ConfirmDialog, EmptyState, PageHeader, Spinner, Tooltip } from '../components/ui';
 import { MediaViewer } from '../components/MediaViewer';
-import { ChargingOnlyNotice, EntryThumb, SlowModeNotice, mediaItemFor, thumbCache, thumbKey } from '../components/MtpShared';
+import { ChargingOnlyNotice, EntryThumb, SlowModeNotice, forgetThumbs, mediaItemFor, thumbCache, thumbKey } from '../components/MtpShared';
 import usbTransferModeImage from '../assets/usb-transfer-mode.png';
 
 type GalleryFilter = 'all' | 'image' | 'video';
@@ -134,6 +134,7 @@ export function MtpGalleryScreen({ device }: { device: MtpDevice }) {
   const setMtpChargingOnly = useAppStore((state) => state.setMtpChargingOnly);
   const gallery = useAppStore((state) => state.mtpGallery);
   const scan = useAppStore((state) => state.scanMtpGallery);
+  const removeMtpGalleryItems = useAppStore((state) => state.removeMtpGalleryItems);
 
   const [kind, setKind] = useState<GalleryFilter>('all');
   const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
@@ -141,6 +142,8 @@ export function MtpGalleryScreen({ device }: { device: MtpDevice }) {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [viewing, setViewing] = useState<MtpMediaItem | null>(null);
   const [viewingOrigin, setViewingOrigin] = useState<DOMRect | null>(null);
@@ -354,6 +357,33 @@ export function MtpGalleryScreen({ device }: { device: MtpDevice }) {
       }
     } catch (err) {
       pushToast('error', cleanError(err));
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteIds || deleteIds.length === 0) return;
+    setDeleting(true);
+    try {
+      const res = await api.mtp.delete(deleteIds);
+      const deleted = new Set(res.deleted);
+      if (res.deleted.length > 0) {
+        removeMtpGalleryItems(res.deleted);
+        forgetThumbs(res.deleted);
+        if (viewing && deleted.has(viewing.id)) setViewing(null);
+        setSelected((prev) => new Set([...prev].filter((id) => !deleted.has(id))));
+      }
+      if (res.failed.length === 0) {
+        pushToast('success', `${res.deleted.length} media dihapus dari HP.`);
+      } else if (res.deleted.length > 0) {
+        pushToast('error', `${res.deleted.length} media dihapus, ${res.failed.length} gagal: ${res.failed[0]?.message ?? ''}`);
+      } else {
+        pushToast('error', res.failed[0]?.message ?? 'Gagal menghapus media.');
+      }
+      setDeleteIds(null);
+    } catch (err) {
+      pushToast('error', cleanError(err));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -701,6 +731,14 @@ export function MtpGalleryScreen({ device }: { device: MtpDevice }) {
               Batal
             </Button>
             <Button
+              variant="danger"
+              size="sm"
+              onClick={() => setDeleteIds([...selected])}
+              icon={<Trash2 className="h-3.5 w-3.5" />}
+            >
+              Hapus
+            </Button>
+            <Button
               variant="primary"
               size="sm"
               loading={importing}
@@ -724,9 +762,18 @@ export function MtpGalleryScreen({ device }: { device: MtpDevice }) {
           error={previewError}
           onClose={() => setViewing(null)}
           onDownload={() => void downloadViewing(viewing)}
+          onDelete={() => setDeleteIds([viewing.id])}
         />
       )}
 
+      <ConfirmDialog
+        open={deleteIds !== null}
+        title={deleteIds && deleteIds.length > 1 ? `Hapus ${deleteIds.length} media?` : 'Hapus media ini?'}
+        description={`Media akan dihapus permanen dari ${device.name}. Tindakan ini tidak bisa dibatalkan.`}
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onClose={() => setDeleteIds(null)}
+      />
     </div>
   );
 }

@@ -55,6 +55,16 @@ export function thumbKey(entry: MtpEntry): string {
   return `${entry.id}|${entry.modified ?? 0}`;
 }
 
+/** Buang thumbnail dari cache memori untuk item yang sudah dihapus. */
+export function forgetThumbs(ids: Iterable<string>): void {
+  const removed = new Set(ids);
+  if (removed.size === 0) return;
+  for (const key of [...thumbCache.keys()]) {
+    const id = key.slice(0, key.indexOf('|'));
+    if (removed.has(id)) thumbCache.delete(key);
+  }
+}
+
 /** Entri MTP sebagai MediaItem, agar bisa dibuka dengan MediaViewer. */
 export function mediaItemFor(entry: MtpEntry, folderPath: string, kind: MediaItem['kind']): MediaItem {
   return {

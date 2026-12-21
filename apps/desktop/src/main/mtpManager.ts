@@ -1,10 +1,12 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type {
+  DeleteFailure,
+  DeleteResult,
   MtpBackupInput,
   MtpDevice,
   MtpDeviceInfo,
@@ -194,6 +196,73 @@ export class MtpManager {
     if (!job) return;
     job.cancelled = true;
     job.child?.kill();
+  }
+
+  /** Hapus file/folder di HP lewat mtp-helper (`delete-batch`). Hasil dilaporkan per item. */
+  async deleteItems(ids: string[]): Promise<DeleteResult> {
+    const helper = this.requireHelper();
+    if (ids.length === 0) return { deleted: [], failed: [] };
+
+    const result = await new Promise<DeleteResult>((resolve, reject) => {
+      const child = spawn(helper, ['delete-batch'], { windowsHide: true });
+      const deleted: string[] = [];
+      const failed: DeleteFailure[] = [];
+      const handled = new Set<number>();
+      let fatal: string | null = null;
+      const lines = createInterface({ input: child.stdout! });
+      lines.on('line', (line) => {
+        try {
+          const msg = JSON.parse(line) as { type?: string; index?: number; message?: string };
+          if (msg.type === 'error') {
+            fatal = msg.message ?? 'Gagal menghapus item.';
+            return;
+          }
+          if (msg.type !== 'done' && msg.type !== 'fileError') return;
+          const index = msg.index ?? -1;
+          const id = index >= 0 ? ids[index] : undefined;
+          if (!id) return;
+          handled.add(index);
+          if (msg.type === 'done') deleted.push(id);
+          else failed.push({ id, message: msg.message ?? 'Gagal menghapus item.' });
+        } catch {
+          // baris non-JSON diabaikan
+        }
+      });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (fatal) {
+          reject(new DroidBridgeError(fatal, 'MTP_DELETE_FAILED'));
+          return;
+        }
+        if (code !== 0) {
+          reject(new DroidBridgeError(`mtp-helper keluar dengan kode ${code}.`, 'MTP_DELETE_FAILED'));
+          return;
+        }
+        for (let index = 0; index < ids.length; index += 1) {
+          if (!handled.has(index)) failed.push({ id: ids[index]!, message: 'Tidak ada respons dari mtp-helper.' });
+        }
+        resolve({ deleted, failed });
+      });
+      child.stdin?.on('error', () => {
+        // proses sudah berhenti; ditangani di 'close'
+      });
+      child.stdin?.end(ids.join('\n') + '\n', 'utf8');
+    });
+
+    // Buang cache preview milik item yang sudah terhapus.
+    if (existsSync(this.previewDir)) {
+      for (const id of result.deleted) {
+        const hash = createHash('sha1').update(id).digest('hex');
+        try {
+          for (const name of readdirSync(this.previewDir)) {
+            if (name.startsWith(hash)) await rm(join(this.previewDir, name), { force: true });
+          }
+        } catch {
+          // abaikan; cache boleh tertinggal
+        }
+      }
+    }
+    return result;
   }
 
   /**

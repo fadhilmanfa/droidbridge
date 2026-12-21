@@ -12,12 +12,13 @@ import {
   HardDrive,
   RefreshCw,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import type { FsEntry, FsRoot, FsRootKind, PairedDevice } from '@droidbridge/protocol';
 import { api } from '../lib/api';
 import { cleanError, clsx, formatBytes, formatDateTime } from '../lib/format';
 import { useAppStore } from '../store';
-import { Button, Checkbox, EmptyState, PageHeader, SectionLabel, Spinner, Tooltip } from '../components/ui';
+import { Button, Checkbox, ConfirmDialog, EmptyState, PageHeader, SectionLabel, Spinner, Tooltip } from '../components/ui';
 
 // Cache isi folder & lokasi per sesi aplikasi: data lama langsung ditampilkan,
 // lalu diperbarui di belakang layar begitu respons dari HP masuk.
@@ -59,6 +60,8 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
   const [entriesError, setEntriesError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const requestSeq = useRef(0);
 
   // Bersihkan kartu progress bila layar ditinggalkan saat masih memuat.
@@ -234,6 +237,35 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
     }
   };
 
+  const confirmDelete = async () => {
+    if (!selectedRootId || !deleteIds || deleteIds.length === 0) return;
+    setDeleting(true);
+    try {
+      const res = await api.fs.delete(device.id, selectedRootId, deleteIds);
+      const deleted = new Set(res.deleted);
+      if (res.deleted.length > 0) {
+        const current = crumbs[crumbs.length - 1];
+        const key = entriesKey(device.id, selectedRootId, current?.docId);
+        const remaining = entries.filter((entry) => !deleted.has(entry.docId));
+        entriesCache.set(key, remaining);
+        setEntries(remaining);
+        setSelected((prev) => new Set([...prev].filter((id) => !deleted.has(id))));
+      }
+      if (res.failed.length === 0) {
+        pushToast('success', `${res.deleted.length} file dihapus dari HP.`);
+      } else if (res.deleted.length > 0) {
+        pushToast('error', `${res.deleted.length} file dihapus, ${res.failed.length} gagal: ${res.failed[0]?.message ?? ''}`);
+      } else {
+        pushToast('error', res.failed[0]?.message ?? 'Gagal menghapus file.');
+      }
+      setDeleteIds(null);
+    } catch (err) {
+      pushToast('error', cleanError(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col px-8 pt-8">
       <PageHeader
@@ -252,9 +284,18 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
               />
             </Tooltip>
             {selectedEntries.length > 0 && (
-              <Button variant="primary" loading={importing} onClick={() => void handleDownload()} icon={<Download className="h-3.5 w-3.5" />}>
-                Unduh {selectedEntries.length} file
-              </Button>
+              <>
+                <Button
+                  variant="danger"
+                  onClick={() => setDeleteIds(selectedEntries.map((entry) => entry.docId))}
+                  icon={<Trash2 className="h-3.5 w-3.5" />}
+                >
+                  Hapus
+                </Button>
+                <Button variant="primary" loading={importing} onClick={() => void handleDownload()} icon={<Download className="h-3.5 w-3.5" />}>
+                  Unduh {selectedEntries.length} file
+                </Button>
+              </>
             )}
           </>
         }
@@ -435,6 +476,14 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
         </div>
       </div>
 
+      <ConfirmDialog
+        open={deleteIds !== null}
+        title={deleteIds && deleteIds.length > 1 ? `Hapus ${deleteIds.length} file?` : 'Hapus file ini?'}
+        description={`File akan dihapus permanen dari ${device.name}. Tindakan ini tidak bisa dibatalkan.`}
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onClose={() => setDeleteIds(null)}
+      />
     </div>
   );
 }

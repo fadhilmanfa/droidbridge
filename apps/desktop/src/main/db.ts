@@ -537,6 +537,21 @@ export class AppDatabase {
     return rows.map(rowToMedia);
   }
 
+  /** Buang item media dari cache lokal setelah dihapus di HP. */
+  deleteMedia(deviceId: string, ids: string[]): void {
+    if (ids.length === 0) return;
+    const chunkSize = 500;
+    this.tx(() => {
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => '?').join(',');
+        this.db
+          .prepare(`DELETE FROM media_items WHERE device_id = ? AND id IN (${placeholders})`)
+          .run(deviceId, ...chunk);
+      }
+    });
+  }
+
   // -------------------------------------------------------------------------
   // Backup manifest
   // -------------------------------------------------------------------------

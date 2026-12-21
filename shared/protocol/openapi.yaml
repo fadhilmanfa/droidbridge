@@ -203,6 +203,31 @@ paths:
           $ref: '#/components/responses/NotFound'
         '416':
           $ref: '#/components/responses/RangeNotSatisfiable'
+  /media/delete:
+    post:
+      tags: [media]
+      summary: Hapus media (foto, video, audio) dari perangkat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaDeleteRequest'
+      responses:
+        '200':
+          description: Hasil penghapusan per item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResult'
+        '400':
+          description: Request tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /fs/roots:
     get:
       tags: [files]
@@ -331,6 +356,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /fs/delete:
+    post:
+      tags: [files]
+      summary: Hapus file dari folder SAF atau root media virtual
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FsDeleteRequest'
+      responses:
+        '200':
+          description: Hasil penghapusan per item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResult'
+        '400':
+          description: Request tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
   securitySchemes:
     bearerAuth:
@@ -552,3 +604,41 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FsEntry'
+    DeleteFailure:
+      type: object
+      required: [id, message]
+      properties:
+        id:
+          type: string
+        message:
+          type: string
+    DeleteResult:
+      type: object
+      required: [deleted, failed]
+      properties:
+        deleted:
+          type: array
+          items:
+            type: string
+        failed:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeleteFailure'
+    MediaDeleteRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+    FsDeleteRequest:
+      type: object
+      required: [rootId, docIds]
+      properties:
+        rootId:
+          type: string
+        docIds:
+          type: array
+          items:
+            type: string

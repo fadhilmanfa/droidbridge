@@ -1,3 +1,5 @@
+import type {
+  DeleteResult,
   DeviceInfo,
   FsEntriesResponse,
   FsRootsResponse,
@@ -239,10 +241,12 @@ export interface DesktopApi {
     sync(deviceId: string): Promise<{ total: number }>;
     query(input: MediaQueryInput): Promise<MediaQueryResult>;
     preparePreview(deviceId: string, mediaId: string): Promise<PreviewResult>;
+    delete(deviceId: string, mediaIds: string[]): Promise<DeleteResult>;
   };
   fs: {
     roots(deviceId: string): Promise<FsRootsResponse>;
     entries(deviceId: string, rootId: string, parentId?: string): Promise<FsEntriesResponse>;
+    delete(deviceId: string, rootId: string, docIds: string[]): Promise<DeleteResult>;
   };
   transfers: {
     import(input: ImportInput): Promise<{ jobId: string }>;
@@ -291,6 +295,8 @@ export interface DesktopApi {
     info(deviceId: string): Promise<MtpDeviceInfo>;
     /** Backup bertahap (hanya file baru/berubah); riwayat lewat backup.history(deviceId), batal lewat backup.cancel. */
     startBackup(input: MtpBackupInput): Promise<{ jobId: string }>;
+    /** Hapus file/folder di HP lewat Windows Shell (IFileOperation). */
+    delete(ids: string[]): Promise<DeleteResult>;
   };
   onMtpDevices(cb: (devices: MtpDevice[]) => void): () => void;
   onMtpMediaScan(cb: (progress: MtpMediaScanProgress) => void): () => void;
@@ -311,8 +317,10 @@ export const IPC_INVOKE = {
   mediaSync: 'media:sync',
   mediaQuery: 'media:query',
   mediaPreparePreview: 'media:preparePreview',
+  mediaDelete: 'media:delete',
   fsRoots: 'fs:roots',
   fsEntries: 'fs:entries',
+  fsDelete: 'fs:delete',
   transfersImport: 'transfers:import',
   transfersCancel: 'transfers:cancel',
   transfersListActive: 'transfers:listActive',
@@ -338,6 +346,7 @@ export const IPC_INVOKE = {
   mtpCancelScan: 'mtp:cancelScan',
   mtpInfo: 'mtp:info',
   mtpStartBackup: 'mtp:startBackup',
+  mtpDelete: 'mtp:delete',
 } as const;
 
 export const IPC_EVENTS = {
