@@ -4,12 +4,13 @@ import type {
   DesktopApi,
   DiscoveredDevice,
   MediaSyncProgress,
+  MtpDevice,
   PairedDevice,
   TransferProgress,
   UsbDeviceStatus,
 } from '@droidbridge/protocol';
 
-const meta = ipcRenderer.sendSync('app:meta') as { platform?: string; version?: string };
+const meta = ipcRenderer.sendSync('app:meta') as { platform?: string; version?: string; mtpSupported?: boolean };
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: Electron.IpcRendererEvent, payload: T) => {
@@ -71,6 +72,17 @@ const api: DesktopApi = {
     close: () => ipcRenderer.invoke('window:close'),
     isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
   },
+  mtp: {
+    supported: meta.mtpSupported ?? false,
+    devices: () => ipcRenderer.invoke('mtp:devices'),
+    list: (id) => ipcRenderer.invoke('mtp:list', { id }),
+    import: (input) => ipcRenderer.invoke('mtp:import', input),
+    cancel: (jobId) => ipcRenderer.invoke('mtp:cancel', { jobId }),
+    thumbnail: (id, modified) => ipcRenderer.invoke('mtp:thumbnail', { id, modified }),
+    cancelThumbnails: () => ipcRenderer.invoke('mtp:cancelThumbnails'),
+    preview: (id, name, size) => ipcRenderer.invoke('mtp:preview', { id, name, size }),
+  },
+  onMtpDevices: (cb) => subscribe<MtpDevice[]>('event:mtpDevices', cb),
   onWindowMaximized: (cb) => subscribe<boolean>('event:windowMaximized', cb),
   onDevicesDiscovered: (cb) => subscribe<DiscoveredDevice[]>('event:devicesDiscovered', cb),
   onUsbStatus: (cb) => subscribe<UsbDeviceStatus[]>('event:usbStatus', cb),

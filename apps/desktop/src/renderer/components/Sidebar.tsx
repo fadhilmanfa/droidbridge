@@ -7,12 +7,14 @@ import {
   BatteryLow,
   BatteryMedium,
   ChevronsUpDown,
+  CircleAlert,
   Smartphone,
   Usb,
 } from 'lucide-react';
 import type { TabId } from '../store';
 import { useAppStore, useCurrentDevice } from '../store';
 import { api } from '../lib/api';
+import { Tooltip } from './ui';
 import { clsx, formatBytes } from '../lib/format';
 import { ArchiveIcon, FolderOpenIcon, ImageIcon, SmartphoneIcon } from '@animateicons/react/lucide';
 
@@ -91,6 +93,8 @@ export function Sidebar() {
   const setTransferCenterOpen = useAppStore((state) => state.setTransferCenterOpen);
   const currentDevice = useCurrentDevice();
   const device = currentDevice?.online ? currentDevice : null;
+  // Tanpa HP mode cepat, HP yang terbaca lewat MTP ditampilkan sebagai mode dasar.
+  const mtpDevice = useAppStore((state) => (device ? null : (state.mtpDevices[0] ?? null)));
 
   const activeJobs = Object.values(transfers).filter((t) =>
     ['queued', 'running'].includes(t.status),
@@ -182,6 +186,26 @@ export function Sidebar() {
               </div>
             )}
           </div>
+        ) : mtpDevice ? (
+          <div className="rounded-lg border border-white/[0.06] bg-white/[0.03] p-3">
+            <div className="flex items-center gap-2.5">
+              <Smartphone className="h-4 w-4 shrink-0 text-zinc-400" strokeWidth={1.8} />
+              <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-100">{mtpDevice.name}</p>
+              {/* Mode dasar (MTP): cukup tanda seru, penjelasan lengkap ada di banner layar File. */}
+              <Tooltip
+                className="shrink-0"
+                content={
+                  <>
+                    <span className="font-medium text-amber-300">Mode lambat</span>
+                    <br />
+                    Tanpa USB debugging, transfer lebih lambat.
+                  </>
+                }
+              >
+                <CircleAlert className="h-3.5 w-3.5 text-amber-400" />
+              </Tooltip>
+            </div>
+          </div>
         ) : (
           <div className="flex items-center gap-2.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-3 py-2.5">
             <Smartphone className="h-4 w-4 shrink-0 text-zinc-500" strokeWidth={1.8} />
@@ -192,7 +216,7 @@ export function Sidebar() {
       </div>
 
       <nav className="mt-6 flex-1 space-y-0.5 overflow-y-auto px-3">
-        {NAV_ITEMS.map((item) => (
+        {!mtpDevice && NAV_ITEMS.map((item) => (
           <NavButton
             key={item.id}
             label={item.label}

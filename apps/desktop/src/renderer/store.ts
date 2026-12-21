@@ -3,6 +3,7 @@ import type {
   AppSettings,
   DiscoveredDevice,
   MediaSyncProgress,
+  MtpDevice,
   PairedDevice,
   TransferProgress,
   UsbDeviceStatus,
@@ -22,15 +23,17 @@ export interface BackgroundTask {
   id: string;
   label: string;
   detail?: string;
-}
   /** Bila ada, kartu proses menampilkan tombol silang untuk membatalkan. */
   onCancel?: () => void;
+}
 
 interface AppState {
   devices: PairedDevice[];
   currentDeviceId: string | null;
   discovered: DiscoveredDevice[];
   usbStatuses: UsbDeviceStatus[];
+  /** HP dalam mode "Transfer file" (MTP), dipakai bila USB debugging belum aktif. */
+  mtpDevices: MtpDevice[];
   activeTab: TabId;
   transfers: Record<string, TransferProgress>;
   transferOrder: string[];
@@ -49,6 +52,7 @@ interface AppState {
   setCurrentDeviceId: (deviceId: string | null) => void;
   setDiscovered: (devices: DiscoveredDevice[]) => void;
   setUsbStatus: (statuses: UsbDeviceStatus[]) => void;
+  setMtpDevices: (devices: MtpDevice[]) => void;
   setActiveTab: (tab: TabId) => void;
   setTransferCenterOpen: (open: boolean) => void;
   upsertTransfer: (progress: TransferProgress) => void;
@@ -80,6 +84,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   currentDeviceId: null,
   discovered: [],
   usbStatuses: [],
+  mtpDevices: [],
   activeTab: 'gallery',
   transfers: {},
   transferOrder: [],
@@ -93,12 +98,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   init: async () => {
     try {
-      const [devices, discovered, usbStatuses, settings, active] = await Promise.all([
+      const [devices, discovered, usbStatuses, settings, active, mtpDevices] = await Promise.all([
         api.devices.list(),
         api.devices.discovered(),
         api.usb.status(),
         api.settings.get(),
         api.transfers.listActive(),
+        api.mtp.supported ? api.mtp.devices().catch(() => []) : Promise.resolve([]),
       ]);
       const stored = localStorage.getItem(CURRENT_DEVICE_KEY);
       const currentDeviceId = pickCurrentDevice(devices, stored);
@@ -112,6 +118,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         devices,
         discovered,
         usbStatuses,
+        mtpDevices,
         settings,
         currentDeviceId,
         transfers,
@@ -161,6 +168,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setDiscovered: (discovered) => set({ discovered }),
   setUsbStatus: (usbStatuses) => set({ usbStatuses }),
+  setMtpDevices: (mtpDevices) => set({ mtpDevices }),
   setActiveTab: (activeTab) => set({ activeTab }),
   setTransferCenterOpen: (transferCenterOpen) => set({ transferCenterOpen }),
 
