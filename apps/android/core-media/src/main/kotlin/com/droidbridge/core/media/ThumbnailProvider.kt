@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.util.Log
 import android.util.Size
 import com.droidbridge.core.protocol.MediaItem
 import com.droidbridge.core.protocol.MediaKind
@@ -18,17 +19,26 @@ class ThumbnailProvider(
     private val context: Context,
     private val mediaRepository: MediaRepository,
 ) {
+    private companion object {
+        const val TAG = "ThumbnailProvider"
+    }
+
     suspend fun load(item: MediaItem, requestedSize: Int): ThumbnailResult? = withContext(Dispatchers.IO) {
         val size = requestedSize.coerceIn(64, 512)
-        return@withContext try {
-            if (item.kind == MediaKind.AUDIO) return@withContext null
+        if (item.kind == MediaKind.AUDIO) return@withContext null
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val bitmap = context.contentResolver.loadThumbnail(mediaRepository.uriFor(item), Size(size, size), null)
-                compress(bitmap)
+                try {
+                    compress(context.contentResolver.loadThumbnail(mediaRepository.uriFor(item), Size(size, size), null))
+                } catch (e: Exception) {
+                    Log.w(TAG, "loadThumbnail gagal untuk ${item.id}, mencoba fallback", e)
+                    loadLegacy(item, size)
+                }
             } else {
                 loadLegacy(item, size)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Thumbnail ${item.id} gagal", e)
             null
         }
     }
