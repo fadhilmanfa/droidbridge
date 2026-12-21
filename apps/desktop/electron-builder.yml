@@ -15,6 +15,12 @@ extraResources:
       - '**/*'
 asar: true
 win:
+  # Program bantu mode dasar (MTP) khusus Windows; dibangun oleh scripts/build-mtp-helper.mjs.
+  extraResources:
+    - from: resources/mtp-helper
+      to: mtp-helper
+      filter:
+        - '**/*'
   target:
     - target: nsis
       arch:
