@@ -356,6 +356,11 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
     changeSort(sort.key === key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' });
 
   const openEntry = (entry: MtpEntry) => {
+    // Mode pilih: klik di mana pun pada kartu/baris men-toggle pilihan, bukan membuka folder/pratinjau.
+    if (selected.size > 0) {
+      toggle(entry.id, !selected.has(entry.id));
+      return;
+    }
     if (entry.isFolder) setPath([...path, { id: entry.id, name: entry.name }]);
     else if (isVisualMedia(entry)) {
       // gambar/video: tampil layar penuh, terbang dari thumbnail yang diklik

@@ -88,7 +88,14 @@ function Tile({
       )}
       style={{ width: size, height: size }}
     >
-      <button type="button" onClick={onOpen} className="absolute inset-0 h-full w-full cursor-zoom-in">
+      <button
+        type="button"
+        onClick={() => {
+          if (selectionMode) onToggle();
+          else onOpen();
+        }}
+        className={clsx('absolute inset-0 h-full w-full', selectionMode ? 'cursor-pointer' : 'cursor-zoom-in')}
+      >
         <EntryThumb
           entry={item}
           className="h-full w-full"
@@ -674,7 +681,10 @@ export function MtpGalleryScreen({ device }: { device: MtpDevice }) {
                       isSelected ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]',
                     )}
                     style={{ top: virtualRow.start, height: virtualRow.size }}
-                    onClick={() => openViewer(item)}
+                    onClick={() => {
+                      if (selected.size > 0) toggleSelect(item.id);
+                      else openViewer(item);
+                    }}
                   >
                     <span className="flex shrink-0" onClick={(event) => event.stopPropagation()}>
                       <Checkbox checked={isSelected} onChange={() => toggleSelect(item.id)} />

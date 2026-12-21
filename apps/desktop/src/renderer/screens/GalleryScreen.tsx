@@ -113,8 +113,11 @@ function Thumbnail({
     >
       <button
         type="button"
-        onClick={(event) => onOpen(event.currentTarget.getBoundingClientRect())}
-        className="absolute inset-0 h-full w-full cursor-zoom-in"
+        onClick={(event) => {
+          if (selectionMode) onToggle();
+          else onOpen(event.currentTarget.getBoundingClientRect());
+        }}
+        className={clsx('absolute inset-0 h-full w-full', selectionMode ? 'cursor-pointer' : 'cursor-zoom-in')}
       >
         {!loaded && !failed && <div className="absolute inset-0 shimmer" />}
         {!loaded && (
@@ -805,7 +808,10 @@ export function GalleryScreen({ device }: { device: PairedDevice }) {
                       isSelected ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]',
                     )}
                     style={{ top: virtualRow.start, height: virtualRow.size }}
-                    onClick={() => openLightbox(item, null)}
+                    onClick={() => {
+                      if (selected.size > 0) toggleSelect(item.id);
+                      else openLightbox(item, null);
+                    }}
                   >
                     <span className="flex shrink-0" onClick={(event) => event.stopPropagation()}>
                       <Checkbox checked={isSelected} onChange={() => toggleSelect(item.id)} />
