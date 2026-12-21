@@ -349,7 +349,7 @@ export function Tooltip({
   className,
 }: {
   content: ReactNode;
-  side?: 'top' | 'bottom';
+  side?: 'top' | 'bottom' | 'right';
   children: ReactNode;
   className?: string;
 }) {
@@ -362,7 +362,8 @@ export function Tooltip({
     timer.current = setTimeout(() => {
       const rect = anchor.current?.getBoundingClientRect();
       if (!rect) return;
-      setPos({ x: rect.left + rect.width / 2, y: side === 'top' ? rect.top - 8 : rect.bottom + 8 });
+      if (side === 'right') setPos({ x: rect.right + 10, y: rect.top + rect.height / 2 });
+      else setPos({ x: rect.left + rect.width / 2, y: side === 'top' ? rect.top - 8 : rect.bottom + 8 });
     }, 250);
   };
   const hide = () => {
@@ -389,9 +390,10 @@ export function Tooltip({
             role="tooltip"
             className="pointer-events-none fixed z-[100] max-w-[240px] rounded-md bg-[#1c1c1f] px-2.5 py-1.5 text-[11px] leading-snug text-zinc-200 shadow-lg shadow-black/40 ring-1 ring-white/[0.08] animate-fade-in"
             style={{
-              left: Math.max(8, Math.min(pos.x, window.innerWidth - 8)),
+              left: side === 'right' ? pos.x : Math.max(8, Math.min(pos.x, window.innerWidth - 8)),
               top: pos.y,
-              transform: side === 'top' ? 'translate(-50%, -100%)' : 'translateX(-50%)',
+              transform:
+                side === 'right' ? 'translateY(-50%)' : side === 'top' ? 'translate(-50%, -100%)' : 'translateX(-50%)',
             }}
           >
             {content}

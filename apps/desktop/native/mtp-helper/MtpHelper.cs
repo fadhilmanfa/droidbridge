@@ -7,6 +7,10 @@
 //   mtp-helper devices                      -> [{ "id", "name" }]
 //   mtp-helper list <id>                    -> [{ "id", "name", "isFolder", "size", "modified", "created" }]
 //   mtp-helper copy <id> <tujuan>           -> baris JSON progress, lalu { "type": "done" }
+//   mtp-helper media <id perangkat> [folder,...] -> baris JSON: storages, folder, item, lalu done
+//                                               (tanpa daftar folder: galeri DCIM/Pictures/Movies, foto & video;
+//                                                dengan daftar folder: backup, foto/video/audio)
+//   mtp-helper info <id perangkat>          -> { name, manufacturer, model, serial, firmware, protocol, batteryLevel, powerSource, storages }
 // Kesalahan: { "type": "error", "message" } di stdout dengan exit code 1.
 
 using System;
@@ -124,7 +128,10 @@ namespace DroidBridge.Mtp
                 if (args.Length == 3 && args[0] == "copy") { Copy(Resolve(args[1]), args[2], -1); return 0; }
                 if (args.Length == 1 && args[0] == "copy-batch") { CopyBatch(); return 0; }
                 if (args.Length == 1 && args[0] == "thumbs") { Thumbs(); return 0; }
-                Fail("Perintah tidak dikenal. Pakai: devices | list <id> | copy <id> <tujuan> | copy-batch");
+                if (args.Length == 2 && args[0] == "media") { Media(args[1], MediaRoots, MediaExtensions); return 0; }
+                if (args.Length == 3 && args[0] == "media") { Media(args[1], args[2].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), BackupExtensions); return 0; }
+                if (args.Length == 2 && args[0] == "info") { Info(args[1]); return 0; }
+                Fail("Perintah tidak dikenal. Pakai: devices | list <id> | copy <id> <tujuan> | copy-batch | thumbs | media <id>");
                 return 2;
             }
             catch (Exception ex)
@@ -159,33 +166,198 @@ namespace DroidBridge.Mtp
             bool first = true;
             foreach (var item in Children(Resolve(id)))
             {
-                uint attrs;
-                item.GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, out attrs);
-                bool isFolder = (attrs & SFGAO_FOLDER) != 0 && (attrs & SFGAO_STREAM) == 0;
-                long size = -1;
-                long modified = -1;
-                long created = -1;
-                var item2 = item as IShellItem2;
-                if (item2 != null)
-                {
-                    ulong s;
-                    if (!isFolder && item2.GetUInt64(ref PKEY_Size, out s) == 0) size = (long)s;
-                    System.Runtime.InteropServices.ComTypes.FILETIME ft;
-                    if (item2.GetFileTime(ref PKEY_DateModified, out ft) == 0) modified = ToUnixMs(ft);
-                    if (item2.GetFileTime(ref PKEY_DateCreated, out ft) == 0) created = ToUnixMs(ft);
-                }
                 if (!first) sb.Append(',');
                 first = false;
-                sb.Append("{\"id\":").Append(Json(Name(item, SIGDN_DESKTOPABSOLUTEPARSING)))
-                    .Append(",\"name\":").Append(Json(FileName(item2, isFolder) ?? Name(item, SIGDN_NORMALDISPLAY)))
-                    .Append(",\"isFolder\":").Append(isFolder ? "true" : "false")
-                    .Append(",\"size\":").Append(size)
-                    .Append(",\"modified\":").Append(modified)
-                    .Append(",\"created\":").Append(created)
-                    .Append('}');
+                AppendEntry(sb, item, IsFolder(item), null);
             }
             sb.Append(']');
             Console.WriteLine(sb.ToString());
+        }
+
+        static bool IsFolder(IShellItem item)
+        {
+            uint attrs;
+            item.GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, out attrs);
+            return (attrs & SFGAO_FOLDER) != 0 && (attrs & SFGAO_STREAM) == 0;
+        }
+
+        /** Objek JSON satu entri (format sama dengan `list`), plus "folder" bila diisi. */
+        static void AppendEntry(StringBuilder sb, IShellItem item, bool isFolder, string folder)
+        {
+            long size = -1;
+            long modified = -1;
+            long created = -1;
+            var item2 = item as IShellItem2;
+            if (item2 != null)
+            {
+                ulong s;
+                if (!isFolder && item2.GetUInt64(ref PKEY_Size, out s) == 0) size = (long)s;
+                System.Runtime.InteropServices.ComTypes.FILETIME ft;
+                if (item2.GetFileTime(ref PKEY_DateModified, out ft) == 0) modified = ToUnixMs(ft);
+                if (item2.GetFileTime(ref PKEY_DateCreated, out ft) == 0) created = ToUnixMs(ft);
+            }
+            sb.Append("{\"id\":").Append(Json(Name(item, SIGDN_DESKTOPABSOLUTEPARSING)))
+                .Append(",\"name\":").Append(Json(FileName(item2, isFolder) ?? Name(item, SIGDN_NORMALDISPLAY)))
+                .Append(",\"isFolder\":").Append(isFolder ? "true" : "false")
+                .Append(",\"size\":").Append(size)
+                .Append(",\"modified\":").Append(modified)
+                .Append(",\"created\":").Append(created);
+            if (folder != null) sb.Append(",\"folder\":").Append(Json(folder));
+            sb.Append('}');
+        }
+
+        // ------------------------------------------------------------------
+        // Galeri: pindai folder media umum di tiap penyimpanan HP dalam satu proses.
+
+        static readonly string[] MediaRoots = { "DCIM", "Pictures", "Movies" };
+        static readonly HashSet<string> MediaExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif",
+            "mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v",
+        };
+        // Backup ikut menyalin audio (musik, rekaman), sama seperti backup mode cepat.
+        static readonly HashSet<string> BackupExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif",
+            "mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v",
+            "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "amr", "mid", "midi",
+        };
+        const int MaxMediaDepth = 12;
+
+        /**
+         * Hasil per baris stdout:
+         *   {"type":"storages","count":N,"names":[...]}   (0 = HP masih "Hanya mengisi daya")
+         *   {"type":"folder","path":...}    (folder yang sedang dibaca)
+         *   {"type":"item", ...entri, "folder":...}
+         *   {"type":"done"}
+         * Folder tersembunyi (".thumbnails") dan folder ber-.nomedia dilewati, sama seperti galeri Android.
+         */
+        static void Media(string deviceId, string[] roots, HashSet<string> extensions)
+        {
+            var storages = new List<IShellItem>();
+            foreach (var child in Children(Resolve(deviceId)))
+                if (IsFolder(child)) storages.Add(child);
+            var names = new StringBuilder();
+            foreach (var storage in storages)
+            {
+                if (names.Length > 0) names.Append(',');
+                names.Append(Json(Name(storage, SIGDN_NORMALDISPLAY) ?? "Penyimpanan"));
+            }
+            Console.WriteLine("{\"type\":\"storages\",\"count\":" + storages.Count + ",\"names\":[" + names + "]}");
+
+            foreach (var storage in storages)
+            {
+                string storageName = Name(storage, SIGDN_NORMALDISPLAY) ?? "Penyimpanan";
+                List<IShellItem> top;
+                try { top = new List<IShellItem>(Children(storage)); }
+                catch (Exception) { continue; }
+                foreach (string root in roots)
+                {
+                    foreach (var folder in top)
+                    {
+                        string name = Name(folder, SIGDN_NORMALDISPLAY);
+                        if (name == null || !name.Equals(root, StringComparison.OrdinalIgnoreCase) || !IsFolder(folder)) continue;
+                        ScanMediaFolder(folder, storageName + "/" + name, 0, extensions);
+                    }
+                }
+            }
+            Console.WriteLine("{\"type\":\"done\"}");
+        }
+
+        // ------------------------------------------------------------------
+        // Info perangkat: properti WPD yang disediakan Shell untuk HP dan tiap penyimpanannya.
+
+        static readonly Guid WpdDevice = new Guid("26D4979A-E643-4626-9E2B-736DC0C92FDC");
+        static readonly Guid WpdStorage = new Guid("01A3057A-74D6-4E80-BEA7-DC4C212CE50A");
+
+        static string StringProp(IShellItem2 item, Guid fmtid, uint pid)
+        {
+            if (item == null) return null;
+            var key = new PropertyKey(fmtid, pid);
+            IntPtr p;
+            if (item.GetString(ref key, out p) != 0 || p == IntPtr.Zero) return null;
+            try { var value = Marshal.PtrToStringUni(p); return string.IsNullOrEmpty(value) ? null : value; }
+            finally { Marshal.FreeCoTaskMem(p); }
+        }
+
+        static long UIntProp(IShellItem2 item, Guid fmtid, uint pid)
+        {
+            if (item == null) return -1;
+            var key = new PropertyKey(fmtid, pid);
+            ulong big;
+            if (item.GetUInt64(ref key, out big) == 0) return (long)big;
+            uint small;
+            if (item.GetUInt32(ref key, out small) == 0) return small;
+            return -1;
+        }
+
+        static void Info(string deviceId)
+        {
+            var device = Resolve(deviceId);
+            var d = device as IShellItem2;
+            var sb = new StringBuilder();
+            sb.Append("{\"name\":").Append(Json(StringProp(d, WpdDevice, 12) ?? Name(device, SIGDN_NORMALDISPLAY)))
+                .Append(",\"manufacturer\":").Append(Json(StringProp(d, WpdDevice, 7)))
+                .Append(",\"model\":").Append(Json(StringProp(d, WpdDevice, 8)))
+                .Append(",\"serial\":").Append(Json(StringProp(d, WpdDevice, 9)))
+                .Append(",\"firmware\":").Append(Json(StringProp(d, WpdDevice, 3)))
+                .Append(",\"protocol\":").Append(Json(StringProp(d, WpdDevice, 6)))
+                .Append(",\"batteryLevel\":").Append(UIntProp(d, WpdDevice, 4))
+                .Append(",\"powerSource\":").Append(UIntProp(d, WpdDevice, 5))
+                .Append(",\"storages\":[");
+            bool first = true;
+            foreach (var storage in Children(device))
+            {
+                if (!IsFolder(storage)) continue;
+                var s2 = storage as IShellItem2;
+                if (!first) sb.Append(',');
+                first = false;
+                sb.Append("{\"name\":").Append(Json(StringProp(s2, WpdStorage, 7) ?? Name(storage, SIGDN_NORMALDISPLAY)))
+                    .Append(",\"fileSystem\":").Append(Json(StringProp(s2, WpdStorage, 3)))
+                    .Append(",\"capacity\":").Append(UIntProp(s2, WpdStorage, 4))
+                    .Append(",\"free\":").Append(UIntProp(s2, WpdStorage, 5))
+                    .Append('}');
+            }
+            sb.Append("]}");
+            Console.WriteLine(sb.ToString());
+        }
+
+        static void ScanMediaFolder(IShellItem folder, string path, int depth, HashSet<string> extensions)
+        {
+            if (depth > MaxMediaDepth) return;
+            Console.WriteLine("{\"type\":\"folder\",\"path\":" + Json(path) + "}");
+            List<IShellItem> children;
+            try { children = new List<IShellItem>(Children(folder)); }
+            catch (Exception) { return; } // folder tidak bisa dibaca: lewati, lanjut folder lain
+
+            var files = new List<IShellItem>();
+            var folders = new List<KeyValuePair<string, IShellItem>>();
+            foreach (var child in children)
+            {
+                if (IsFolder(child))
+                {
+                    string name = Name(child, SIGDN_NORMALDISPLAY);
+                    if (!string.IsNullOrEmpty(name) && name[0] != '.') folders.Add(new KeyValuePair<string, IShellItem>(name, child));
+                    continue;
+                }
+                string fileName = FileName(child as IShellItem2, false) ?? Name(child, SIGDN_NORMALDISPLAY) ?? "";
+                if (fileName.Equals(".nomedia", StringComparison.OrdinalIgnoreCase)) return;
+                if (fileName.Length > 0 && fileName[0] == '.') continue;
+                int dot = fileName.LastIndexOf('.');
+                if (dot < 0 || !extensions.Contains(fileName.Substring(dot + 1))) continue;
+                files.Add(child);
+            }
+
+            var sb = new StringBuilder();
+            foreach (var file in files)
+            {
+                sb.Length = 0;
+                sb.Append("{\"type\":\"item\",\"entry\":");
+                AppendEntry(sb, file, false, path);
+                sb.Append('}');
+                Console.WriteLine(sb.ToString());
+            }
+            foreach (var pair in folders) ScanMediaFolder(pair.Value, path + "/" + pair.Key, depth + 1, extensions);
         }
 
         /**

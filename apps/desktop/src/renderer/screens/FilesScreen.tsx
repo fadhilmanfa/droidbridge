@@ -17,7 +17,7 @@ import type { FsEntry, FsRoot, FsRootKind, PairedDevice } from '@droidbridge/pro
 import { api } from '../lib/api';
 import { cleanError, clsx, formatBytes, formatDateTime } from '../lib/format';
 import { useAppStore } from '../store';
-import { Button, Checkbox, EmptyState, PageHeader, SectionLabel, Spinner } from '../components/ui';
+import { Button, Checkbox, EmptyState, PageHeader, SectionLabel, Spinner, Tooltip } from '../components/ui';
 
 // Cache isi folder & lokasi per sesi aplikasi: data lama langsung ditampilkan,
 // lalu diperbarui di belakang layar begitu respons dari HP masuk.
@@ -241,9 +241,16 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
         description={`Folder yang dibagikan dari ${device.name}`}
         actions={
           <>
-            <Button variant="ghost" onClick={refreshCurrent} loading={rootsLoading || entriesLoading} icon={<RefreshCw className="h-3.5 w-3.5" />}>
-              Muat ulang
-            </Button>
+            <Tooltip content="Muat ulang" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Muat ulang"
+                onClick={refreshCurrent}
+                loading={rootsLoading || entriesLoading}
+                icon={<RefreshCw className="h-3.5 w-3.5" />}
+              />
+            </Tooltip>
             {selectedEntries.length > 0 && (
               <Button variant="primary" loading={importing} onClick={() => void handleDownload()} icon={<Download className="h-3.5 w-3.5" />}>
                 Unduh {selectedEntries.length} file
@@ -427,6 +434,7 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
           </div>
         </div>
       </div>
+
     </div>
   );
 }
