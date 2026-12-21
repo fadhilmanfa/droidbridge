@@ -508,11 +508,10 @@ export function MtpScreen({ device }: { device: MtpDevice }) {
             <Button
               variant="danger"
               size="sm"
+              aria-label="Hapus item terpilih"
               onClick={() => setDeleteIds([...selected])}
               icon={<Trash2 className="h-3.5 w-3.5" />}
-            >
-              Hapus
-            </Button>
+            />
             <Button
               variant="primary"
               size="sm"

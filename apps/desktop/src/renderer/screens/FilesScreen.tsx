@@ -287,11 +287,11 @@ export function FilesScreen({ device }: { device: PairedDevice }) {
               <>
                 <Button
                   variant="danger"
+                  size="icon"
+                  aria-label="Hapus file terpilih"
                   onClick={() => setDeleteIds(selectedEntries.map((entry) => entry.docId))}
                   icon={<Trash2 className="h-3.5 w-3.5" />}
-                >
-                  Hapus
-                </Button>
+                />
                 <Button variant="primary" loading={importing} onClick={() => void handleDownload()} icon={<Download className="h-3.5 w-3.5" />}>
                   Unduh {selectedEntries.length} file
                 </Button>

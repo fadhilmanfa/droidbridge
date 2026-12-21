@@ -164,7 +164,7 @@ const variantClass: Record<ButtonVariant, string> = {
     'bg-white/[0.06] text-zinc-200 hover:bg-white/[0.1] active:bg-white/[0.08] disabled:text-zinc-600 disabled:hover:bg-white/[0.06]',
   ghost: 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 disabled:text-zinc-600 disabled:hover:bg-transparent',
   danger:
-    'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 active:bg-rose-500/20 disabled:bg-rose-500/10 disabled:text-rose-300/50',
+    'bg-red-500 text-white hover:bg-red-400 active:bg-red-600 disabled:bg-red-500/40 disabled:text-white/70',
   outline:
     'text-zinc-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.04] hover:text-zinc-100 disabled:text-zinc-600',
 };

@@ -733,11 +733,10 @@ export function MtpGalleryScreen({ device }: { device: MtpDevice }) {
             <Button
               variant="danger"
               size="sm"
+              aria-label="Hapus media terpilih"
               onClick={() => setDeleteIds([...selected])}
               icon={<Trash2 className="h-3.5 w-3.5" />}
-            >
-              Hapus
-            </Button>
+            />
             <Button
               variant="primary"
               size="sm"

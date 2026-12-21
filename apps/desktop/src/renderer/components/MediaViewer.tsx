@@ -334,9 +334,13 @@ export function MediaViewer({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {onDelete && (
-              <Button variant="danger" size="sm" onClick={onDelete} icon={<Trash2 className="h-3.5 w-3.5" />}>
-                Hapus
-              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                aria-label="Hapus"
+                onClick={onDelete}
+                icon={<Trash2 className="h-3.5 w-3.5" />}
+              />
             )}
             <Button variant="primary" size="sm" onClick={onDownload} icon={<Download className="h-3.5 w-3.5" />}>
               Simpan ke PC
